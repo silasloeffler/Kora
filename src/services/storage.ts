@@ -1,9 +1,16 @@
+import { Capacitor } from '@capacitor/core';
+import { Preferences } from '@capacitor/preferences';
 import Dexie, { type Table } from 'dexie';
 import { writeSyncLogoVariant } from '../components/KoraLogo';
 import { DEMO_SEED } from '../data/demoSeed';
 import { ActiveWorkoutState, KoraSnapshot, LogoVariant } from '../types/kora';
 
+export const CURRENT_SCHEMA_VERSION = 2;
+
 const ACTIVE_SESSION_LS_KEY = 'kora_active_workout_v1';
+const SNAPSHOT_BACKUP_LS_KEY = 'kora_snapshot_backup_v2';
+const LAST_SAVED_LS_KEY = 'kora_last_saved_v2';
+const NATIVE_MIRROR_KEY = 'kora_snapshot_mirror_v2';
 const THEME_LS_KEY = 'kora_theme_v1';
 const ACCENT_LS_KEY = 'kora_accent_v1';
 
@@ -26,6 +33,14 @@ class KoraDatabase extends Dexie {
 
 export const koraDb = new KoraDatabase();
 
+function isNativePlatform(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
 export function cloneSnapshot(snapshot: KoraSnapshot): KoraSnapshot {
   return JSON.parse(JSON.stringify(snapshot)) as KoraSnapshot;
 }
@@ -36,9 +51,93 @@ export function mergeActiveWorkoutRecovery(
 ): ActiveWorkoutState {
   if (!candidate) return base;
   if (candidate.lastUpdatedAt > base.lastUpdatedAt) {
-    return candidate;
+    return {
+      ...base,
+      ...candidate
+    };
   }
   return base;
+}
+
+export function migrateSnapshot(raw: Partial<KoraSnapshot>): KoraSnapshot {
+  const defaults = cloneSnapshot(DEMO_SEED);
+  const exercises = Array.isArray(raw.exercises) ? raw.exercises : defaults.exercises;
+  const plans = Array.isArray(raw.plans) ? raw.plans : defaults.plans;
+  const exerciseIdSet = new Set(exercises.map((e) => e.id));
+
+  const rawActive = (raw.activeWorkout ?? {}) as Partial<ActiveWorkoutState>;
+  const activePlanId =
+    rawActive.activePlanId !== undefined
+      ? rawActive.activePlanId
+      : plans[0]?.id ?? defaults.activeWorkout.activePlanId;
+  const matchedPlan = activePlanId ? plans.find((p) => p.id === activePlanId) : undefined;
+
+  const sessionExerciseIds = Array.isArray(rawActive.sessionExerciseIds)
+    ? rawActive.sessionExerciseIds.filter((id) => exerciseIdSet.has(id))
+    : matchedPlan
+      ? matchedPlan.exerciseIds.filter((id) => exerciseIdSet.has(id))
+      : [];
+
+  const removedInSessionIds = Array.isArray(rawActive.removedInSessionIds)
+    ? rawActive.removedInSessionIds.filter((id) => exerciseIdSet.has(id))
+    : [];
+
+  const rawSettings = (raw.settings ?? {}) as Partial<KoraSnapshot['settings']>;
+  const reminderMin = rawSettings.workoutFinishReminderMinutes;
+  const normalizedReminder: 0 | 30 | 60 =
+    reminderMin === 0 || reminderMin === 30 || reminderMin === 60 ? reminderMin : 30;
+
+  const rawLastActivity = rawActive.lastActivityAt ?? rawActive.startedAt ?? 0;
+  const isStaleSession =
+    rawActive.isWorkoutActive === true &&
+    (!rawLastActivity || Date.now() - rawLastActivity > 3 * 3600_000);
+
+  const normalizedCoachMessages =
+    Array.isArray(raw.coachMessages) && raw.coachMessages.some((m) => m.role === 'user')
+      ? raw.coachMessages
+      : [];
+
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    exercises,
+    plans,
+    history: Array.isArray(raw.history) ? raw.history : defaults.history,
+    journal: Array.isArray(raw.journal) ? raw.journal : defaults.journal,
+    healthMetrics: Array.isArray(raw.healthMetrics) ? raw.healthMetrics : defaults.healthMetrics,
+    coachMessages: normalizedCoachMessages,
+    cronSchedules: Array.isArray(raw.cronSchedules) ? raw.cronSchedules : defaults.cronSchedules,
+    roadmap: Array.isArray(raw.roadmap) ? raw.roadmap : defaults.roadmap,
+    activeWorkout: {
+      ...defaults.activeWorkout,
+      ...rawActive,
+      isWorkoutActive: isStaleSession ? false : (rawActive.isWorkoutActive ?? defaults.activeWorkout.isWorkoutActive),
+      startedAt: isStaleSession ? null : (rawActive.startedAt ?? defaults.activeWorkout.startedAt),
+      restTimerTargetEndTime: isStaleSession
+        ? null
+        : (rawActive.restTimerTargetEndTime ?? defaults.activeWorkout.restTimerTargetEndTime),
+      restTimerPausedRemaining: isStaleSession
+        ? null
+        : (rawActive.restTimerPausedRemaining ?? defaults.activeWorkout.restTimerPausedRemaining),
+      activePlanId,
+      sessionName:
+        rawActive.sessionName ??
+        matchedPlan?.name ??
+        (activePlanId === null ? 'Freie Session' : 'Aktuelle Session'),
+      sessionExerciseIds,
+      removedInSessionIds,
+      lastActivityAt: isStaleSession
+        ? null
+        : (rawActive.lastActivityAt ?? rawActive.startedAt ?? null),
+      finishReminderNotifiedAt: isStaleSession
+        ? null
+        : (rawActive.finishReminderNotifiedAt ?? null)
+    },
+    settings: {
+      ...defaults.settings,
+      ...rawSettings,
+      workoutFinishReminderMinutes: normalizedReminder
+    }
+  };
 }
 
 export function readSyncActiveWorkout(): ActiveWorkoutState | null {
@@ -93,6 +192,64 @@ export function writeSyncAccent(accentColor: string): void {
   }
 }
 
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.persist === 'function') {
+      const already =
+        typeof navigator.storage.persisted === 'function'
+          ? await navigator.storage.persisted()
+          : false;
+      if (already) return true;
+      return await navigator.storage.persist();
+    }
+  } catch {
+    // Ignore in unsupported runtimes
+  }
+  return false;
+}
+
+export async function getStoragePersistenceInfo(): Promise<{
+  persisted: boolean;
+  hasNativeMirror: boolean;
+  lastSavedAt: number | null;
+}> {
+  let persisted = false;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage?.persisted) {
+      persisted = await navigator.storage.persisted();
+    }
+  } catch {
+    persisted = false;
+  }
+
+  let hasNativeMirror = false;
+  if (isNativePlatform()) {
+    try {
+      const res = await Preferences.get({ key: NATIVE_MIRROR_KEY });
+      hasNativeMirror = Boolean(res.value);
+    } catch {
+      hasNativeMirror = false;
+    }
+  }
+
+  let lastSavedAt: number | null = null;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(LAST_SAVED_LS_KEY);
+      if (raw) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          lastSavedAt = parsed;
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  return { persisted, hasNativeMirror, lastSavedAt };
+}
+
 export async function fetchPersonalSeedIfPresent(): Promise<KoraSnapshot | null> {
   if (typeof fetch === 'undefined') return null;
   try {
@@ -102,7 +259,7 @@ export async function fetchPersonalSeedIfPresent(): Promise<KoraSnapshot | null>
     if (!contentType.includes('application/json')) return null;
     const data = (await response.json()) as Partial<KoraSnapshot>;
     if (!Array.isArray(data.exercises) || !Array.isArray(data.plans)) return null;
-    return data as KoraSnapshot;
+    return migrateSnapshot(data);
   } catch {
     return null;
   }
@@ -116,50 +273,91 @@ function applyEnvDefaults(snapshot: KoraSnapshot): KoraSnapshot {
   if (envApiKey && !snapshot.settings.geminiApiKey) {
     snapshot.settings.geminiApiKey = envApiKey;
   }
-  const defaultLogoVariant: LogoVariant = 'holmes';
+  const defaultLogoVariant: LogoVariant = 'orbit';
   snapshot.settings.accentColor = snapshot.settings.accentColor || '#fa2d48';
   snapshot.settings.logoVariant = snapshot.settings.logoVariant || defaultLogoVariant;
+  snapshot.settings.workoutFinishReminderMinutes =
+    snapshot.settings.workoutFinishReminderMinutes ?? 30;
   return snapshot;
+}
+
+function readLocalStorageSnapshotMirror(): { snapshot: Partial<KoraSnapshot>; updatedAt: number } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SNAPSHOT_BACKUP_LS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { snapshot?: Partial<KoraSnapshot>; updatedAt?: number };
+    if (!parsed?.snapshot || !Array.isArray(parsed.snapshot.exercises)) return null;
+    return {
+      snapshot: parsed.snapshot,
+      updatedAt: Number(parsed.updatedAt) || parsed.snapshot.activeWorkout?.lastUpdatedAt || 0
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readNativeSnapshotMirror(): Promise<{ snapshot: Partial<KoraSnapshot>; updatedAt: number } | null> {
+  if (!isNativePlatform()) return null;
+  try {
+    const res = await Preferences.get({ key: NATIVE_MIRROR_KEY });
+    if (!res.value) return null;
+    const parsed = JSON.parse(res.value) as { snapshot?: Partial<KoraSnapshot>; updatedAt?: number };
+    if (!parsed?.snapshot || !Array.isArray(parsed.snapshot.exercises)) return null;
+    return {
+      snapshot: parsed.snapshot,
+      updatedAt: Number(parsed.updatedAt) || parsed.snapshot.activeWorkout?.lastUpdatedAt || 0
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function loadInitialSnapshot(): Promise<{
   snapshot: KoraSnapshot;
   recoveredActiveWorkout: boolean;
 }> {
+  void requestPersistentStorage();
+
+  const candidates: Array<{ snapshot: Partial<KoraSnapshot>; updatedAt: number }> = [];
+
   try {
     const existing = await koraDb.snapshots.get('primary');
     if (existing?.snapshot) {
-      const snap = applyEnvDefaults(cloneSnapshot(existing.snapshot));
-      const syncActive = readSyncActiveWorkout();
-      snap.activeWorkout = mergeActiveWorkoutRecovery(snap.activeWorkout, syncActive);
-      writeSyncTheme(snap.settings.theme);
-      writeSyncAccent(snap.settings.accentColor);
-      writeSyncLogoVariant(snap.settings.logoVariant);
-      return {
-        snapshot: snap,
-        recoveredActiveWorkout: snap.activeWorkout.isWorkoutActive
-      };
+      candidates.push({
+        snapshot: existing.snapshot,
+        updatedAt: existing.updatedAt || existing.snapshot.activeWorkout?.lastUpdatedAt || 0
+      });
     }
   } catch {
-    // Fallback to seeding if IndexedDB is blocked
+    // Fallback to mirror layers if IndexedDB is temporarily blocked
+  }
+
+  const [nativeMirror, lsMirror] = await Promise.all([
+    readNativeSnapshotMirror(),
+    Promise.resolve(readLocalStorageSnapshotMirror())
+  ]);
+  if (nativeMirror) candidates.push(nativeMirror);
+  if (lsMirror) candidates.push(lsMirror);
+
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => b.updatedAt - a.updatedAt);
+    const chosen = candidates[0];
+    const snap = applyEnvDefaults(migrateSnapshot(cloneSnapshot(chosen.snapshot as KoraSnapshot)));
+    const syncActive = readSyncActiveWorkout();
+    snap.activeWorkout = mergeActiveWorkoutRecovery(snap.activeWorkout, syncActive);
+    writeSyncTheme(snap.settings.theme);
+    writeSyncAccent(snap.settings.accentColor);
+    writeSyncLogoVariant(snap.settings.logoVariant);
+    return {
+      snapshot: snap,
+      recoveredActiveWorkout: snap.activeWorkout.isWorkoutActive
+    };
   }
 
   const personal = await fetchPersonalSeedIfPresent();
-  const initial = applyEnvDefaults(cloneSnapshot(personal ?? DEMO_SEED));
-  writeSyncTheme(initial.settings.theme);
-  writeSyncAccent(initial.settings.accentColor);
-  writeSyncLogoVariant(initial.settings.logoVariant);
-  writeSyncActiveWorkout(initial.activeWorkout);
-
-  try {
-    await koraDb.snapshots.put({
-      id: 'primary',
-      snapshot: initial,
-      updatedAt: Date.now()
-    });
-  } catch {
-    // Non-fatal
-  }
+  const initial = applyEnvDefaults(migrateSnapshot(cloneSnapshot(personal ?? DEMO_SEED)));
+  await persistSnapshot(initial);
 
   return {
     snapshot: initial,
@@ -168,18 +366,46 @@ export async function loadInitialSnapshot(): Promise<{
 }
 
 export async function persistSnapshot(snapshot: KoraSnapshot): Promise<void> {
+  const now = Date.now();
   writeSyncActiveWorkout(snapshot.activeWorkout);
   writeSyncTheme(snapshot.settings.theme);
   writeSyncAccent(snapshot.settings.accentColor);
   writeSyncLogoVariant(snapshot.settings.logoVariant);
+
+  // Layer 3: Synchronous localStorage mirror (also backs up WebAPK / WebView state)
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(LAST_SAVED_LS_KEY, String(now));
+      window.localStorage.setItem(
+        SNAPSHOT_BACKUP_LS_KEY,
+        JSON.stringify({ snapshot, updatedAt: now })
+      );
+    } catch {
+      // Ignore quota exceeded errors cleanly
+    }
+  }
+
+  // Layer 1: Primary IndexedDB persistence
   try {
     await koraDb.snapshots.put({
       id: 'primary',
       snapshot,
-      updatedAt: Date.now()
+      updatedAt: now
     });
   } catch {
     // Non-fatal fallback
+  }
+
+  // Layer 2: Native Android SharedPreferences mirror via Capacitor Preferences
+  if (isNativePlatform()) {
+    try {
+      await Preferences.set({
+        key: NATIVE_MIRROR_KEY,
+        value: JSON.stringify({ snapshot, updatedAt: now })
+      });
+    } catch {
+      // Non-fatal fallback
+    }
   }
 }
 
@@ -187,9 +413,9 @@ export async function switchSeedProfile(source: 'personal' | 'demo'): Promise<Ko
   let next: KoraSnapshot;
   if (source === 'personal') {
     const personal = await fetchPersonalSeedIfPresent();
-    next = cloneSnapshot(personal ?? DEMO_SEED);
+    next = migrateSnapshot(cloneSnapshot(personal ?? DEMO_SEED));
   } else {
-    next = cloneSnapshot(DEMO_SEED);
+    next = migrateSnapshot(cloneSnapshot(DEMO_SEED));
   }
   applyEnvDefaults(next);
   writeSyncLogoVariant(next.settings.logoVariant);
@@ -209,16 +435,5 @@ export function parseImportedSnapshot(rawJson: string): KoraSnapshot {
   if (!Array.isArray(parsed.exercises) || !Array.isArray(parsed.plans)) {
     throw new Error('Ungültige Kora-Backup-Datei: exercises oder plans fehlen.');
   }
-  return {
-    ...cloneSnapshot(DEMO_SEED),
-    ...parsed,
-    settings: {
-      ...DEMO_SEED.settings,
-      ...(parsed.settings ?? {})
-    },
-    activeWorkout: {
-      ...DEMO_SEED.activeWorkout,
-      ...(parsed.activeWorkout ?? {})
-    }
-  } as KoraSnapshot;
+  return applyEnvDefaults(migrateSnapshot(parsed));
 }

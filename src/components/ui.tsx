@@ -55,8 +55,8 @@ export function Segmented<T extends string>({
               onClick={() => onChange(o.id)}
               aria-pressed={active}
               className={`${
-                size === 'sm' ? 'min-h-[38px]' : 'min-h-[42px]'
-              } rounded-full text-xs cursor-pointer transition-colors flex items-center justify-center gap-1.5 px-2 whitespace-nowrap ${
+                size === 'sm' ? 'min-h-[42px] text-[12.5px]' : 'min-h-[46px] text-[13px]'
+              } rounded-full cursor-pointer transition-colors flex items-center justify-center gap-1.5 px-2.5 whitespace-nowrap ${
                 active ? 'text-[var(--kora-text)] font-semibold' : 'kora-muted font-medium'
               }`}
             >
@@ -82,8 +82,8 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ eyebrow, title, action, 
     <div className="flex items-center gap-3 min-w-0">
       {leading}
       <div className="min-w-0">
-        <p className="text-xs font-medium kora-muted truncate">{eyebrow}</p>
-        <h1 className="text-[26px] sm:text-[28px] leading-tight font-bold tracking-tight mt-0.5 truncate">
+        <p className="text-[13px] font-medium kora-muted truncate">{eyebrow}</p>
+        <h1 className="text-[24px] sm:text-[27px] leading-tight font-bold tracking-tight mt-0.5 truncate">
           {title}
         </h1>
       </div>

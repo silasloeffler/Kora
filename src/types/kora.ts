@@ -1,6 +1,15 @@
 export type ThemeMode = 'dark' | 'light';
 
-export type LogoVariant = 'kao' | 'holmes' | 'orbital' | 'eclipse' | 'yinyang' | 'monogram' | 'compass';
+/** 'orbit' is the only active brand mark; legacy values are kept so old backups still import. */
+export type LogoVariant =
+  | 'orbit'
+  | 'kao'
+  | 'holmes'
+  | 'orbital'
+  | 'eclipse'
+  | 'yinyang'
+  | 'monogram'
+  | 'compass';
 
 export type AppTab = 'core' | 'train' | 'mind' | 'coach' | 'insights';
 
@@ -54,6 +63,22 @@ export interface Exercise {
   sets: ExerciseSet[];
 }
 
+export type PlanSplitType =
+  | 'Ganzkörper'
+  | 'Push'
+  | 'Pull'
+  | 'Beine'
+  | 'Oberkörper'
+  | 'Unterkörper'
+  | 'Custom';
+
+export interface PlanExerciseConfig {
+  exerciseId: string;
+  targetSets?: number;
+  targetReps?: number;
+  restSeconds?: number;
+}
+
 export interface WorkoutPlan {
   id: string;
   name: string;
@@ -61,6 +86,13 @@ export interface WorkoutPlan {
   badge: string;
   exerciseIds: string[];
   createdBy: 'preset' | 'user' | 'ai';
+  splitType?: PlanSplitType;
+  weeklyFrequency?: number;
+  defaultSetsPerExercise?: number;
+  defaultRestSeconds?: number;
+  progressionStepKg?: number;
+  notes?: string;
+  exerciseConfigs?: Record<string, Omit<PlanExerciseConfig, 'exerciseId'>>;
 }
 
 export interface WorkoutSessionExerciseSummary {
@@ -70,6 +102,9 @@ export interface WorkoutSessionExerciseSummary {
   sets: number;
   maxWeight: number;
   volumeKg: number;
+  bestSetReps?: number;
+  estimated1RM?: number;
+  isNewPR?: boolean;
 }
 
 export interface WorkoutSessionRecord {
@@ -87,9 +122,14 @@ export interface WorkoutSessionRecord {
 
 export interface ActiveWorkoutState {
   isWorkoutActive: boolean;
-  activePlanId: string;
+  activePlanId: string | null;
+  sessionName?: string;
+  sessionExerciseIds?: string[];
+  removedInSessionIds?: string[];
   gym: string;
   startedAt: number | null;
+  lastActivityAt?: number | null;
+  finishReminderNotifiedAt?: number | null;
   focusedExerciseId: string | null;
   restTimerTargetEndTime: number | null;
   restTimerTotalSeconds: number;
@@ -162,10 +202,22 @@ export interface AppSettings {
   geminiModel: string;
   healthConnectConnected: boolean;
   notificationsEnabled: boolean;
+  workoutFinishReminderMinutes?: 0 | 30 | 60;
   activeSeedSource: 'personal' | 'demo';
 }
 
+export type RoadmapItemStatus = 'idea' | 'planned' | 'done';
+
+export interface RoadmapItem {
+  id: string;
+  title: string;
+  desc?: string;
+  status: RoadmapItemStatus;
+  createdAt: number;
+}
+
 export interface KoraSnapshot {
+  schemaVersion?: number;
   exercises: Exercise[];
   plans: WorkoutPlan[];
   history: WorkoutSessionRecord[];
@@ -175,4 +227,5 @@ export interface KoraSnapshot {
   cronSchedules: CronSchedule[];
   activeWorkout: ActiveWorkoutState;
   settings: AppSettings;
+  roadmap?: RoadmapItem[];
 }

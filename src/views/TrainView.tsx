@@ -1,39 +1,49 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronDown,
   ChevronUp,
   Flag,
   Minus,
   Pencil,
+  Play,
   Plus,
+  RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Timer,
-  Trash2
+  Trash2,
+  TrendingUp
 } from 'lucide-react';
-import { ActiveWorkoutState, Exercise, WorkoutPlan } from '../types/kora';
+import { ActiveWorkoutState, Exercise } from '../types/kora';
 import { ExerciseIllustration } from '../components/ExerciseIllustration';
-import { KoraLogo } from '../components/KoraLogo';
-import { PageHeader, Segmented } from '../components/ui';
+import { PageHeader } from '../components/ui';
 
 interface TrainViewProps {
   exercises: Exercise[];
-  plans: WorkoutPlan[];
   activeWorkout: ActiveWorkoutState;
   recoveredBannerVisible: boolean;
-  onSelectPlan: (planId: string) => void;
+  finishReminderDue: boolean;
+  currentMotivation: string;
+  onStartEmptySession: () => void;
   onStartWorkout: () => void;
   onFinishWorkout: () => void;
+  onSnoozeFinishReminder: () => void;
+  onDiscardAndResetSession: () => void;
   onFocusExercise: (exerciseId: string) => void;
   onUpdateSet: (exerciseId: string, setId: string, field: 'weight' | 'reps', value: number) => void;
   onToggleSetDone: (exerciseId: string, setId: string) => void;
   onAddSet: (exerciseId: string) => void;
   onDeleteSet: (exerciseId: string, setId: string) => void;
   onUpdatePinNote: (exerciseId: string, gym: string, note: string) => void;
-  onRemoveExerciseFromPlan: (exerciseId: string) => void;
+  onRemoveExerciseFromSession: (exerciseId: string) => void;
+  onReorderSessionExercises: (nextIds: string[]) => void;
   onOpenAddExercise: () => void;
+  onOpenExerciseHistory: (exerciseId: string) => void;
   onStartRestTimer: (seconds: number) => void;
-  onAskAiPlanAdapter: () => void;
 }
 
 const isExerciseAllDone = (ex: Exercise): boolean =>
@@ -41,50 +51,48 @@ const isExerciseAllDone = (ex: Exercise): boolean =>
 
 export const TrainView: React.FC<TrainViewProps> = ({
   exercises,
-  plans,
   activeWorkout,
   recoveredBannerVisible,
-  onSelectPlan,
+  finishReminderDue,
+  currentMotivation,
+  onStartEmptySession,
   onStartWorkout,
   onFinishWorkout,
+  onSnoozeFinishReminder,
+  onDiscardAndResetSession,
   onFocusExercise,
   onUpdateSet,
   onToggleSetDone,
   onAddSet,
   onDeleteSet,
   onUpdatePinNote,
-  onRemoveExerciseFromPlan,
+  onRemoveExerciseFromSession,
+  onReorderSessionExercises,
   onOpenAddExercise,
-  onStartRestTimer,
-  onAskAiPlanAdapter
+  onOpenExerciseHistory,
+  onStartRestTimer
 }) => {
-  const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'done'>('all');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
-  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const cardRefs = useRef<Record<string, HTMLElement | null>>({});
   const prevAllDoneRef = useRef<Record<string, boolean>>({});
 
-  const activePlan = plans.find((p) => p.id === activeWorkout.activePlanId) ?? plans[0];
-  const planExercises = (activePlan?.exerciseIds ?? [])
+  const rawSessionIds = Array.isArray(activeWorkout.sessionExerciseIds)
+    ? activeWorkout.sessionExerciseIds
+    : [];
+
+  const sessionExercises = rawSessionIds
     .map((id) => exercises.find((e) => e.id === id))
     .filter((e): e is Exercise => Boolean(e));
 
-  const doneExercisesCount = planExercises.filter(isExerciseAllDone).length;
-  const openExercisesCount = planExercises.length - doneExercisesCount;
-
-  const filteredExercises = planExercises.filter((ex) => {
-    const allDone = isExerciseAllDone(ex);
-    if (statusFilter === 'open' && allDone) return false;
-    if (statusFilter === 'done' && !allDone) return false;
-    return true;
-  });
-
-  const completedSetsCount = planExercises.reduce(
+  const completedSetsCount = sessionExercises.reduce(
     (acc, ex) => acc + ex.sets.filter((s) => s.done).length,
     0
   );
-  const totalSetsCount = planExercises.reduce((acc, ex) => acc + ex.sets.length, 0);
+  const totalSetsCount = sessionExercises.reduce((acc, ex) => acc + ex.sets.length, 0);
+  const sessionProgressPct =
+    totalSetsCount > 0 ? Math.round((completedSetsCount / totalSetsCount) * 100) : 0;
 
   // Auto-collapse exercises when the last remaining set transitions to done
   useEffect(() => {
@@ -124,26 +132,39 @@ export const TrainView: React.FC<TrainViewProps> = ({
     setExpandedIds((prev) => ({ ...prev, [exId]: !prev[exId] }));
   };
 
+  const moveExercise = (index: number, delta: -1 | 1) => {
+    const targetIndex = index + delta;
+    if (targetIndex < 0 || targetIndex >= sessionExercises.length) return;
+    const nextIds = sessionExercises.map((item) => item.id);
+    const [moved] = nextIds.splice(index, 1);
+    nextIds.splice(targetIndex, 0, moved);
+    onReorderSessionExercises(nextIds);
+  };
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5">
       <PageHeader
         eyebrow={`${activeWorkout.gym} • ${completedSetsCount}/${totalSetsCount} Sätze`}
         title="Training"
         action={
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenAddExercise}
-              className="liquid-pill min-h-[44px] px-4 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer active:scale-95 transition"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Katalog</span>
-            </button>
+          <div className="flex items-center gap-1.5">
+            {sessionExercises.length > 0 && (
+              <button
+                type="button"
+                onClick={onStartEmptySession}
+                aria-label="Session leeren"
+                title="Aktuelle Session leeren"
+                className="liquid-pill min-h-[40px] px-3 py-1.5 rounded-full text-[12.5px] font-semibold kora-muted hover:text-[var(--kora-text)] flex items-center gap-1 cursor-pointer active:scale-95 transition"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Leeren</span>
+              </button>
+            )}
             {activeWorkout.isWorkoutActive ? (
               <button
                 type="button"
                 onClick={onFinishWorkout}
-                className="btn-accent min-h-[44px] px-4 py-2 rounded-full font-semibold text-xs flex items-center gap-1.5 cursor-pointer active:scale-95 transition"
+                className="btn-accent min-h-[40px] px-3 py-1.5 rounded-full font-semibold text-[12.5px] flex items-center gap-1 cursor-pointer active:scale-95 transition"
               >
                 <Flag className="w-3.5 h-3.5" />
                 <span>Abschließen</span>
@@ -152,9 +173,10 @@ export const TrainView: React.FC<TrainViewProps> = ({
               <button
                 type="button"
                 onClick={onStartWorkout}
-                className="btn-accent min-h-[44px] px-4 py-2 rounded-full font-semibold text-xs cursor-pointer active:scale-95 transition"
+                className="btn-accent min-h-[40px] px-3.5 py-1.5 rounded-full font-semibold text-[12.5px] flex items-center gap-1 cursor-pointer active:scale-95 transition"
               >
-                Starten
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Session starten</span>
               </button>
             )}
           </div>
@@ -162,80 +184,96 @@ export const TrainView: React.FC<TrainViewProps> = ({
       />
 
       {recoveredBannerVisible && (
-        <div className="liquid-pill rounded-2xl px-4 py-3 text-xs font-medium flex items-center justify-between">
+        <div className="liquid-pill rounded-2xl px-4 py-3 text-[13px] font-medium flex items-center justify-between">
           <span>Session aus dem Hintergrund wiederhergestellt</span>
           <Check className="w-4 h-4 text-accent" />
         </div>
       )}
 
-      {/* Horizontal Flat Plan Selector Pills */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-        {plans.map((plan) => {
-          const selected = plan.id === activePlan?.id;
-          return (
+      {/* 30/60-Min Finish Reminder Banner */}
+      {finishReminderDue && (
+        <div className="liquid-glass rounded-[24px] p-4 space-y-3 border border-accent/35">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-5 h-5 text-accent shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="text-[14px] font-semibold">Training noch abschließen?</p>
+              <p className="text-xs kora-muted mt-0.5 leading-relaxed">
+                Nach Abschluss werden alle erledigten Übungen zurückgesetzt, während deine Auswahl
+                gespeichert bleibt.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              key={plan.id}
               type="button"
-              onClick={() => onSelectPlan(plan.id)}
-              className={`kora-chip ${
-                selected ? 'is-active' : ''
-              } shrink-0 rounded-full min-h-[42px] px-4 py-1.5 text-xs cursor-pointer flex items-center gap-2 active:scale-95 transition`}
+              onClick={onFinishWorkout}
+              className="btn-accent min-h-[44px] px-4 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer active:scale-95 transition"
             >
-              {selected && <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />}
-              <span>{plan.name}</span>
-              <span className="text-[11px] px-2 py-0.5 rounded-full tabular-nums bg-black/[0.06] dark:bg-white/[0.08]">
-                {plan.exerciseIds.length}
-              </span>
+              <Flag className="w-3.5 h-3.5" />
+              <span>Abschließen &amp; Reset</span>
             </button>
-          );
-        })}
-
-        <button
-          type="button"
-          onClick={onAskAiPlanAdapter}
-          className="kora-chip shrink-0 rounded-full min-h-[42px] px-4 py-1.5 text-xs flex items-center gap-1.5 cursor-pointer active:scale-95 transition"
-        >
-          <KoraLogo className="w-4 h-4" />
-          <span>KI-Plan</span>
-        </button>
-      </div>
-
-      {/* Flat Minimalist 3-Segment Status Switch with Live Counts */}
-      <div className="space-y-2">
-        <Segmented
-          options={[
-            { id: 'all', label: `Alle (${planExercises.length})` },
-            { id: 'open', label: `Offen (${openExercisesCount})` },
-            { id: 'done', label: `Erledigt (${doneExercisesCount})` }
-          ]}
-          value={statusFilter}
-          onChange={setStatusFilter}
-        />
-
-        {statusFilter === 'all' && doneExercisesCount > 0 && (
-          <div className="flex justify-end">
             <button
               type="button"
-              onClick={() => setStatusFilter('open')}
-              className="liquid-pill min-h-[38px] px-3.5 py-1.5 rounded-full text-[11px] font-medium kora-muted hover:text-[var(--kora-text)] flex items-center gap-1.5 cursor-pointer active:scale-95 transition"
+              onClick={onSnoozeFinishReminder}
+              className="liquid-pill min-h-[44px] px-3.5 rounded-full text-xs font-semibold cursor-pointer active:scale-95 transition"
             >
-              <Check className="w-3.5 h-3.5 text-accent" />
-              <span>{doneExercisesCount} erledigt • ausblenden</span>
+              +30 Min
+            </button>
+            <button
+              type="button"
+              onClick={onDiscardAndResetSession}
+              className="liquid-pill min-h-[44px] px-3.5 rounded-full text-xs font-medium kora-muted hover:text-accent flex items-center gap-1 cursor-pointer active:scale-95 transition"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Verwerfen</span>
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* Exercise Cards (collapsed by default, tap anywhere on card to expand) */}
-      <div className="space-y-3">
-        {filteredExercises.map((ex) => {
+      {/* Prominent Big Add Button for Spontaneous Training */}
+      <button
+        type="button"
+        onClick={onOpenAddExercise}
+        className="w-full min-h-[50px] rounded-[22px] liquid-glass border border-accent/35 text-[14px] font-semibold flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] transition"
+      >
+        <Plus className="w-4 h-4 text-accent" />
+        <span>Übung hinzufügen</span>
+      </button>
+
+      {/* Live Motivation & Momentum Strip during active workout */}
+      {activeWorkout.isWorkoutActive && currentMotivation && (
+        <div className="liquid-pill rounded-2xl px-4 py-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-accent flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>Kora Momentum</span>
+            </span>
+            <span className="text-xs font-mono kora-muted tabular-nums">
+              {sessionProgressPct}% ({completedSetsCount}/{totalSetsCount})
+            </span>
+          </div>
+          <p className="text-[13px] leading-snug">{currentMotivation}</p>
+          <div className="h-1.5 rounded-full kora-liquid-bar-track overflow-hidden">
+            <div
+              className="h-full rounded-full kora-liquid-bar-fill"
+              style={{ width: `${Math.max(4, sessionProgressPct)}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Exercise Cards */}
+      <div className="space-y-2.5">
+        {sessionExercises.map((ex, index) => {
           const isFocused = activeWorkout.focusedExerciseId === ex.id;
           const isExpanded = Boolean(expandedIds[ex.id]);
           const isCollapsed = !isExpanded;
           const doneCount = ex.sets.filter((s) => s.done).length;
           const allDone = isExerciseAllDone(ex);
           const isCompletedCollapsed = allDone && isCollapsed;
-          const gymNote = ex.gymSettings[activeWorkout.gym] || Object.values(ex.gymSettings)[0] || '';
+          const gymNote =
+            ex.gymSettings[activeWorkout.gym] || Object.values(ex.gymSettings)[0] || '';
 
           return (
             <div
@@ -249,10 +287,12 @@ export const TrainView: React.FC<TrainViewProps> = ({
                   toggleExpanded(ex.id);
                 }
               }}
-              className={`liquid-glass rounded-[24px] transition-all ${
+              className={`liquid-glass rounded-[22px] transition-all ${
                 isCompletedCollapsed
-                  ? 'opacity-45 bg-black/[0.04] dark:bg-white/[0.02] border-transparent py-2.5 px-3.5'
-                  : 'p-2.5 min-[380px]:p-3.5 sm:p-4 space-y-3'
+                  ? 'opacity-45 border-transparent py-2 px-3'
+                  : isCollapsed
+                    ? 'py-2.5 px-3 space-y-2'
+                    : 'p-3 sm:p-3.5 space-y-2.5'
               } ${isCollapsed ? 'cursor-pointer' : ''} ${
                 isFocused && !allDone ? 'kora-focus-ring' : ''
               }`}
@@ -264,57 +304,71 @@ export const TrainView: React.FC<TrainViewProps> = ({
                   onFocusExercise(ex.id);
                   toggleExpanded(ex.id);
                 }}
-                className={`flex ${
-                  isCompletedCollapsed ? 'items-center' : 'items-start'
-                } justify-between gap-2.5 cursor-pointer`}
+                className="flex items-center justify-between gap-2 cursor-pointer"
               >
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <div
                     className={
                       isCompletedCollapsed
-                        ? 'w-10 h-9 rounded-xl liquid-pill flex items-center justify-center shrink-0 p-1 opacity-40 grayscale'
-                        : 'w-15 h-13 rounded-2xl liquid-pill flex items-center justify-center shrink-0 p-1.5'
+                        ? 'w-9 h-8 rounded-lg liquid-pill flex items-center justify-center shrink-0 p-1 opacity-40 grayscale'
+                        : 'w-11 h-10 rounded-xl liquid-pill flex items-center justify-center shrink-0 p-1'
                     }
                   >
                     <ExerciseIllustration pattern={ex.pattern} className="w-full h-full" />
                   </div>
+
                   <div className="min-w-0">
                     <h3
                       className={
                         isCompletedCollapsed
-                          ? 'text-[14px] font-semibold leading-snug tracking-tight line-through decoration-current/40 kora-muted'
-                          : 'text-[15px] font-semibold leading-snug tracking-tight'
+                          ? 'text-[13.5px] font-semibold leading-tight tracking-tight line-through decoration-current/40 kora-muted'
+                          : 'text-[14px] sm:text-[14.5px] font-semibold leading-tight tracking-tight'
                       }
                     >
                       {ex.name}
                     </h3>
                     {isCompletedCollapsed ? (
-                      <p className="text-[11px] kora-muted mt-0.5 tabular-nums">
+                      <p className="text-[11.5px] kora-muted mt-0.5 tabular-nums">
                         ✓ Erledigt • {doneCount}/{ex.sets.length} Sätze
                       </p>
                     ) : (
                       <>
-                        <p className="text-xs kora-muted mt-0.5 tabular-nums">
+                        <p className="text-[11.5px] kora-muted mt-0.5 tabular-nums">
                           {ex.category} • {doneCount}/{ex.sets.length} Sätze
                         </p>
-                        <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                          {ex.targetWeight !== undefined && (
-                            <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full liquid-pill tabular-nums">
-                              Ziel {ex.targetWeight} kg
-                            </span>
-                          )}
-                          {ex.topWeight !== undefined && ex.topWeight !== null && (
-                            <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full kora-muted liquid-pill tabular-nums">
-                              Peak {ex.topWeight} kg
-                            </span>
-                          )}
-                        </div>
+                        {(ex.targetWeight !== undefined ||
+                          (ex.topWeight !== undefined && ex.topWeight !== null)) && (
+                          <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                            {ex.targetWeight !== undefined && (
+                              <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-full liquid-pill tabular-nums whitespace-nowrap">
+                                Ziel {ex.targetWeight} kg
+                              </span>
+                            )}
+                            {ex.topWeight !== undefined && ex.topWeight !== null && (
+                              <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-full kora-muted liquid-pill tabular-nums whitespace-nowrap">
+                                Peak {ex.topWeight} kg
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </>
                     )}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenExerciseHistory(ex.id);
+                    }}
+                    aria-label={`Verlauf & PRs für ${ex.name}`}
+                    title="Verlauf & PRs"
+                    className="liquid-pill w-9 h-9 rounded-full flex items-center justify-center kora-muted hover:text-accent cursor-pointer active:scale-95 transition-transform"
+                  >
+                    <TrendingUp className="w-4 h-4" />
+                  </button>
                   <button
                     type="button"
                     onClick={(e) => {
@@ -322,7 +376,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
                       toggleExpanded(ex.id);
                     }}
                     aria-label={isCollapsed ? 'Sätze einblenden' : 'Sätze einklappen'}
-                    className="liquid-pill w-11 h-11 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+                    className="liquid-pill w-9 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
                   >
                     {isCollapsed ? (
                       <ChevronDown className="w-4 h-4" />
@@ -330,22 +384,12 @@ export const TrainView: React.FC<TrainViewProps> = ({
                       <ChevronUp className="w-4 h-4" />
                     )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRemoveExerciseFromPlan(ex.id);
-                    }}
-                    aria-label="Aus Plan entfernen"
-                    className="liquid-pill w-11 h-11 rounded-full flex items-center justify-center kora-muted hover:text-accent cursor-pointer active:scale-95 transition-transform"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
                 </div>
               </div>
 
-              {isCollapsed && !allDone && (
-                <div className="h-[2px] w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
+              {/* Exercise progress bar ONLY once started (doneCount > 0) */}
+              {isCollapsed && !allDone && doneCount > 0 && (
+                <div className="h-[3px] w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
                   <div
                     className="h-full bg-accent rounded-full transition-all duration-300"
                     style={{
@@ -360,7 +404,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
               {!isCollapsed && (
                 <>
                   {/* Optional Seat / Gym Note */}
-                  <div className="rounded-2xl liquid-pill px-3.5 py-2 text-xs">
+                  <div className="rounded-2xl liquid-pill px-3.5 py-2 text-[13px]">
                     {editingNoteId === ex.id ? (
                       <div className="flex items-center gap-2">
                         <input
@@ -368,7 +412,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
                           value={noteDraft}
                           onChange={(e) => setNoteDraft(e.target.value)}
                           placeholder={`Sitzeinstellung / Notiz für ${activeWorkout.gym}...`}
-                          className="flex-1 bg-transparent focus:outline-none text-xs min-h-[40px]"
+                          className="flex-1 bg-transparent focus:outline-none text-[13px] min-h-[42px]"
                           autoFocus
                         />
                         <button
@@ -377,7 +421,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
                             onUpdatePinNote(ex.id, activeWorkout.gym, noteDraft);
                             setEditingNoteId(null);
                           }}
-                          className="btn-accent min-h-[40px] px-3.5 rounded-full font-semibold text-xs cursor-pointer"
+                          className="btn-accent min-h-[42px] px-3.5 rounded-full font-semibold text-xs cursor-pointer"
                         >
                           Sichern
                         </button>
@@ -386,7 +430,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate kora-muted flex items-center gap-1.5">
                           <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                          <span>
+                          <span className="truncate">
                             {gymNote || `Optional: Sitz- & Gerätenotiz (${activeWorkout.gym})`}
                           </span>
                         </span>
@@ -396,7 +440,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
                             setEditingNoteId(ex.id);
                             setNoteDraft(ex.gymSettings[activeWorkout.gym] || '');
                           }}
-                          className="font-semibold flex items-center gap-1 shrink-0 cursor-pointer hover:text-accent transition min-h-[40px] px-2"
+                          className="font-semibold flex items-center gap-1 shrink-0 cursor-pointer hover:text-accent transition min-h-[42px] px-2"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                           <span>Notiz</span>
@@ -405,17 +449,17 @@ export const TrainView: React.FC<TrainViewProps> = ({
                     )}
                   </div>
 
-                  {/* Ergonomic Set Rows with Hairline Dividers */}
+                  {/* Ergonomic Set Rows */}
                   <div className="rounded-2xl overflow-hidden divide-y kora-hairline-divider liquid-pill">
                     {ex.sets.map((st, idx) => (
                       <div
                         key={st.id}
-                        className={`px-1 min-[380px]:px-2 py-2.5 flex items-center justify-between gap-0 min-[380px]:gap-1 transition ${
+                        className={`px-2 min-[390px]:px-2.5 py-2.5 flex items-center justify-between gap-1 transition ${
                           st.done ? 'opacity-50 bg-black/[0.05] dark:bg-white/[0.03]' : ''
                         }`}
                       >
-                        <div className="flex flex-col items-center justify-center w-4 min-[380px]:w-5 shrink-0 gap-1">
-                          <span className="text-xs font-semibold kora-muted tabular-nums">
+                        <div className="flex flex-col items-center justify-center w-5 shrink-0 gap-1">
+                          <span className="text-[13px] font-semibold kora-muted tabular-nums">
                             {idx + 1}
                           </span>
                           {ex.sets.length > 1 && (
@@ -431,18 +475,18 @@ export const TrainView: React.FC<TrainViewProps> = ({
                         </div>
 
                         {/* Weight Stepper */}
-                        <div className="flex items-center gap-0 min-[380px]:gap-0.5 justify-center">
+                        <div className="flex items-center gap-0.5 justify-center">
                           <button
                             type="button"
                             onClick={() =>
                               onUpdateSet(ex.id, st.id, 'weight', Math.max(0, st.weight - 2.5))
                             }
                             aria-label="Gewicht verringern"
-                            className="liquid-pill w-11 h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
+                            className="liquid-pill w-9 h-[42px] min-[400px]:w-10 min-[400px]:h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
                           >
                             <Minus className="w-4 h-4" />
                           </button>
-                          <div className="flex flex-col items-center w-9 min-[380px]:w-10">
+                          <div className="flex flex-col items-center w-10 min-[400px]:w-11">
                             <input
                               type="number"
                               step="0.5"
@@ -450,48 +494,48 @@ export const TrainView: React.FC<TrainViewProps> = ({
                               onChange={(e) =>
                                 onUpdateSet(ex.id, st.id, 'weight', Number(e.target.value) || 0)
                               }
-                              className="w-9 min-[380px]:w-10 text-center bg-transparent font-mono text-[13px] font-bold tabular-nums focus:outline-none leading-tight [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                              className="w-10 min-[400px]:w-11 text-center bg-transparent font-mono text-[14.5px] font-bold tabular-nums focus:outline-none leading-tight [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                             />
-                            <span className="text-[9px] kora-muted leading-none">kg</span>
+                            <span className="text-[10px] kora-muted leading-none">kg</span>
                           </div>
                           <button
                             type="button"
                             onClick={() => onUpdateSet(ex.id, st.id, 'weight', st.weight + 2.5)}
                             aria-label="Gewicht erhöhen"
-                            className="liquid-pill w-11 h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
+                            className="liquid-pill w-9 h-[42px] min-[400px]:w-10 min-[400px]:h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
                           >
                             <Plus className="w-4 h-4" />
                           </button>
                         </div>
 
                         {/* Reps Stepper */}
-                        <div className="flex items-center gap-0 min-[380px]:gap-0.5 justify-center">
+                        <div className="flex items-center gap-0.5 justify-center">
                           <button
                             type="button"
                             onClick={() =>
                               onUpdateSet(ex.id, st.id, 'reps', Math.max(1, st.reps - 1))
                             }
                             aria-label="Wiederholungen verringern"
-                            className="liquid-pill w-11 h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
+                            className="liquid-pill w-9 h-[42px] min-[400px]:w-10 min-[400px]:h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
                           >
                             <Minus className="w-4 h-4" />
                           </button>
-                          <div className="flex flex-col items-center w-6 min-[380px]:w-7">
+                          <div className="flex flex-col items-center w-7 min-[400px]:w-8">
                             <input
                               type="number"
                               value={st.reps}
                               onChange={(e) =>
                                 onUpdateSet(ex.id, st.id, 'reps', Number(e.target.value) || 0)
                               }
-                              className="w-6 min-[380px]:w-7 text-center bg-transparent font-mono text-[13px] font-bold tabular-nums focus:outline-none leading-tight [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                              className="w-7 min-[400px]:w-8 text-center bg-transparent font-mono text-[14.5px] font-bold tabular-nums focus:outline-none leading-tight [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                             />
-                            <span className="text-[9px] kora-muted leading-none">Wdh</span>
+                            <span className="text-[10px] kora-muted leading-none">Wdh</span>
                           </div>
                           <button
                             type="button"
                             onClick={() => onUpdateSet(ex.id, st.id, 'reps', st.reps + 1)}
                             aria-label="Wiederholungen erhöhen"
-                            className="liquid-pill w-11 h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
+                            className="liquid-pill w-9 h-[42px] min-[400px]:w-10 min-[400px]:h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
                           >
                             <Plus className="w-4 h-4" />
                           </button>
@@ -502,7 +546,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
                           type="button"
                           onClick={() => onToggleSetDone(ex.id, st.id)}
                           aria-label={st.done ? 'Satz als offen markieren' : 'Satz abschließen'}
-                          className={`w-11 h-11 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 active:scale-90 ${
+                          className={`w-[42px] h-[42px] min-[400px]:w-11 min-[400px]:h-11 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 active:scale-90 ${
                             st.done ? 'btn-accent' : 'liquid-pill kora-muted'
                           }`}
                         >
@@ -512,24 +556,62 @@ export const TrainView: React.FC<TrainViewProps> = ({
                     ))}
                   </div>
 
-                  {/* Card Footer Actions */}
-                  <div className="flex items-center justify-between pt-0.5 text-xs gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onAddSet(ex.id)}
-                      className="min-h-[42px] px-3.5 py-2 liquid-pill rounded-full font-semibold flex items-center gap-1.5 cursor-pointer hover:text-accent active:scale-95 transition"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Satz hinzufügen</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onStartRestTimer(ex.defaultRestSeconds)}
-                      className="min-h-[42px] px-3.5 py-2 liquid-pill rounded-full kora-muted flex items-center gap-1.5 cursor-pointer tabular-nums active:scale-95 transition"
-                    >
-                      <Timer className="w-4 h-4" />
-                      <span>{ex.defaultRestSeconds}s Pause</span>
-                    </button>
+                  {/* Card Footer Actions: Add Set, Rest Timer + Minimalist Up/Down & Remove */}
+                  <div className="flex items-center justify-between pt-0.5 text-[12.5px] gap-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onAddSet(ex.id)}
+                        className="min-h-[38px] px-3 py-1.5 liquid-pill rounded-full font-semibold flex items-center gap-1 cursor-pointer hover:text-accent active:scale-95 transition"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Satz</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onStartRestTimer(ex.defaultRestSeconds)}
+                        className="min-h-[38px] px-3 py-1.5 liquid-pill rounded-full kora-muted flex items-center gap-1 cursor-pointer tabular-nums active:scale-95 transition"
+                      >
+                        <Timer className="w-3.5 h-3.5" />
+                        <span>{ex.defaultRestSeconds}s</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {sessionExercises.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={index === 0}
+                            onClick={() => moveExercise(index, -1)}
+                            aria-label={`${ex.name} nach oben verschieben`}
+                            title="Nach oben"
+                            className="liquid-pill w-9 h-9 rounded-full flex items-center justify-center kora-muted hover:text-[var(--kora-text)] cursor-pointer active:scale-95 transition-transform disabled:opacity-30 disabled:cursor-default"
+                          >
+                            <ArrowUp className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={index === sessionExercises.length - 1}
+                            onClick={() => moveExercise(index, 1)}
+                            aria-label={`${ex.name} nach unten verschieben`}
+                            title="Nach unten"
+                            className="liquid-pill w-9 h-9 rounded-full flex items-center justify-center kora-muted hover:text-[var(--kora-text)] cursor-pointer active:scale-95 transition-transform disabled:opacity-30 disabled:cursor-default"
+                          >
+                            <ArrowDown className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onRemoveExerciseFromSession(ex.id)}
+                        aria-label="Aus Session entfernen"
+                        title="Aus aktueller Session entfernen"
+                        className="liquid-pill w-9 h-9 rounded-full flex items-center justify-center kora-muted hover:text-accent cursor-pointer active:scale-95 transition-transform"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 </>
               )}
@@ -537,49 +619,22 @@ export const TrainView: React.FC<TrainViewProps> = ({
           );
         })}
 
-        {filteredExercises.length === 0 && (
-          <div className="liquid-glass rounded-[24px] p-8 text-center space-y-3">
-            {statusFilter === 'done' ? (
-              <>
-                <p className="text-xs kora-muted leading-relaxed">
-                  Noch keine Übung komplett abgeschlossen. Sobald alle Sätze einer Übung abgehakt sind, erscheint sie hier.
-                </p>
-                {planExercises.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setStatusFilter('open')}
-                    className="liquid-pill min-h-[44px] px-5 py-2 rounded-full text-xs font-semibold cursor-pointer active:scale-95 transition"
-                  >
-                    Zu offenen Übungen
-                  </button>
-                )}
-              </>
-            ) : statusFilter === 'open' && planExercises.length > 0 ? (
-              <>
-                <p className="text-sm font-semibold">
-                  Stark! Alle Übungen dieses Plans sind erledigt. 🎉
-                </p>
-                <button
-                  type="button"
-                  onClick={onFinishWorkout}
-                  className="btn-accent min-h-[44px] px-5 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition"
-                >
-                  <Flag className="w-3.5 h-3.5" />
-                  <span>Workout abschließen</span>
-                </button>
-              </>
-            ) : (
-              <>
-                <p className="text-xs kora-muted">Keine Übungen für diesen Filter gefunden.</p>
-                <button
-                  type="button"
-                  onClick={onOpenAddExercise}
-                  className="btn-accent min-h-[44px] px-5 py-2 rounded-full text-xs font-semibold cursor-pointer active:scale-95 transition"
-                >
-                  Übung aus Katalog wählen
-                </button>
-              </>
-            )}
+        {sessionExercises.length === 0 && (
+          <div className="liquid-glass rounded-[24px] p-6 text-center space-y-3.5">
+            <div className="space-y-1">
+              <p className="text-[15px] font-semibold">Noch keine Übungen ausgewählt</p>
+              <p className="text-[13px] kora-muted leading-relaxed">
+                Wähle spontan die Geräte oder Übungen aus, die gerade frei sind.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenAddExercise}
+              className="btn-accent min-h-[46px] px-5 py-2 rounded-full text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Erste Übung wählen</span>
+            </button>
           </div>
         )}
       </div>

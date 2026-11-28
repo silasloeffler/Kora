@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Monitor, Moon, Palette, Smartphone, Sun } from 'lucide-react';
 import {
@@ -13,32 +13,62 @@ import {
 } from './types/kora';
 import {
   cloneSnapshot,
-  exportSnapshotToJson,
   fetchPersonalSeedIfPresent,
   loadInitialSnapshot,
   parseImportedSnapshot,
   persistSnapshot,
+  requestPersistentStorage,
   switchSeedProfile,
   writeSyncAccent,
   writeSyncTheme
 } from './services/storage';
+import {
+  copyTextToClipboard,
+  exportBackupFile,
+  formatRoadmapForClipboard
+} from './services/backup';
 import {
   adjustWallClockTimer,
   computeRemainingSeconds,
   startWallClockTimer
 } from './services/timer';
 import { syncHealthConnectTelemetry } from './services/healthConnect';
-import { askKoraCoach, isCronScheduleDueToday } from './services/aiCoach';
+import { askKoraCoach } from './services/aiCoach';
 import {
   cancelRestTimerNotification,
+  cancelWorkoutFinishReminder,
+  drainPendingNotificationActions,
   initNotificationChannels,
+  NotificationActionEvent,
   requestNotificationPermission,
   scheduleRestTimerNotification,
-  sendImmediateNotification
+  scheduleWorkoutFinishReminder,
+  sendImmediateNotification,
+  subscribeNotificationActions
 } from './services/notifications';
+import {
+  advanceNextSetOrExercise,
+  extendRestTimerBySeconds,
+  getEffectiveSessionExerciseIds,
+  importPlanIntoSession,
+  isWorkoutFinishReminderDue,
+  resetSessionAfterWorkout
+} from './services/workoutSession';
+import {
+  computeEstimated1RM,
+  computeGamificationStats,
+  MotivationKind,
+  pickNextMotivation
+} from './services/gamification';
 import { FloatingWorkoutPill, KoraDock, TopGlassHeader } from './components/FloatingChrome';
 import { KoraLogo, writeSyncLogoVariant } from './components/KoraLogo';
 import { AddExerciseModal, SettingsModal, TimerModal } from './components/Modals';
+import { ExerciseHistoryModal } from './components/ExerciseHistoryModal';
+import { ConfettiCelebration } from './components/ConfettiCelebration';
+import {
+  SessionCelebrationData,
+  SessionCelebrationModal
+} from './components/SessionCelebrationModal';
 import { CoreDashboardView } from './views/CoreDashboardView';
 import { TrainView } from './views/TrainView';
 import { MindJournalView } from './views/MindJournalView';
@@ -54,10 +84,18 @@ export function App() {
   const [timerModalOpen, setTimerModalOpen] = useState(false);
   const [addExerciseOpen, setAddExerciseOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [historyModalExerciseId, setHistoryModalExerciseId] = useState<string | null>(null);
+
+  const [celebrationData, setCelebrationData] = useState<SessionCelebrationData | null>(null);
+  const [showConfetti, setShowConfetti] = useState(false);
+  const [currentMotivation, setCurrentMotivation] = useState('');
+  const [finishReminderDue, setFinishReminderDue] = useState(false);
+
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState(90);
   const [isSyncingHealth, setIsSyncingHealth] = useState(false);
   const [isSendingCoach, setIsSendingCoach] = useState(false);
+  const [isExportingBackup, setIsExportingBackup] = useState(false);
   const [hasUnreadProactive, setHasUnreadProactive] = useState(false);
   const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
     typeof window !== 'undefined'
@@ -69,6 +107,9 @@ export function App() {
   const appSurfaceRef = useRef<HTMLDivElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const timerFinishedAlertedRef = useRef(false);
+  const lastMotivationRef = useRef<string>('');
+  const finishWorkoutActionRef = useRef<() => void>(() => {});
+  const drainedOnBootRef = useRef(false);
 
   const scrollToTopSmooth = useCallback(() => {
     appSurfaceRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -81,17 +122,32 @@ export function App() {
     setToastMsg(msg);
     window.setTimeout(() => {
       setToastMsg((prev) => (prev === msg ? null : prev));
-    }, 2600);
+    }, 2800);
   }, []);
+
+  const nextMotivation = useCallback(
+    (kind: MotivationKind, context?: { exerciseName?: string; weight?: number }) => {
+      const msg = pickNextMotivation(kind, context, lastMotivationRef.current);
+      lastMotivationRef.current = msg;
+      setCurrentMotivation(msg);
+      return msg;
+    },
+    []
+  );
 
   const playCompletionBeep = useCallback(() => {
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       if (!audioCtxRef.current) {
         audioCtxRef.current = new AudioCtx();
       }
       const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') {
+        void ctx.resume();
+      }
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -105,6 +161,16 @@ export function App() {
     } catch {
       // Ignore audio errors when autoplay is blocked
     }
+  }, []);
+
+  const scheduleFinishReminderForDraft = useCallback((snap: KoraSnapshot, anchorNow: number) => {
+    const mins = snap.settings.workoutFinishReminderMinutes ?? 30;
+    if (!snap.activeWorkout.isWorkoutActive || mins <= 0 || !snap.settings.notificationsEnabled) {
+      void cancelWorkoutFinishReminder();
+      return;
+    }
+    const label = snap.activeWorkout.sessionName || 'Training';
+    void scheduleWorkoutFinishReminder(anchorNow + mins * 60_000, label, mins, true);
   }, []);
 
   // Apply theme class on document root
@@ -131,12 +197,13 @@ export function App() {
   // Sync active logo variant across root & KoraLogo subscribers
   useEffect(() => {
     if (!snapshot) return;
-    writeSyncLogoVariant(snapshot.settings.logoVariant || 'holmes');
+    writeSyncLogoVariant(snapshot.settings.logoVariant || 'orbit');
   }, [snapshot?.settings.logoVariant]);
 
-  // Initialize Android notification channels once on mount
+  // Initialize Android notification channels & persistent storage once on mount
   useEffect(() => {
     void initNotificationChannels();
+    void requestPersistentStorage();
   }, []);
 
   // Track responsive desktop viewport for optional Nothing Phone 2a preview frame
@@ -164,41 +231,6 @@ export function App() {
         setRecoveredBannerVisible(true);
         window.setTimeout(() => setRecoveredBannerVisible(false), 4000);
       }
-
-      // Check due cron jobs proactively on cold boot
-      const dueCrons = loaded.cronSchedules.filter((c) => isCronScheduleDueToday(c));
-      if (dueCrons.length > 0) {
-        const firstDue = dueCrons[0];
-        const result = await askKoraCoach({
-          prompt: firstDue.promptTemplate,
-          apiKey: loaded.settings.geminiApiKey,
-          model: loaded.settings.geminiModel,
-          context: {
-            userName: loaded.settings.userName,
-            currentGym: loaded.activeWorkout.gym,
-            exercises: loaded.exercises,
-            plans: loaded.plans,
-            history: loaded.history,
-            journal: loaded.journal,
-            healthMetrics: loaded.healthMetrics
-          },
-          triggerSource: `cron:${firstDue.id}`
-        });
-        if (!mounted) return;
-        setSnapshot((prev) => {
-          if (!prev) return prev;
-          const next = cloneSnapshot(prev);
-          next.coachMessages.push(result.message);
-          next.cronSchedules = next.cronSchedules.map((c) =>
-            c.id === firstDue.id
-              ? { ...c, lastRunAt: Date.now(), lastSummary: result.message.content.slice(0, 90) }
-              : c
-          );
-          void persistSnapshot(next);
-          return next;
-        });
-        setHasUnreadProactive(true);
-      }
     }
     void boot();
     return () => {
@@ -217,16 +249,194 @@ export function App() {
     });
   }, []);
 
-  // Wall-clock Rest Timer Loop + visibilitychange wakeup sync
+  const applyNotificationAction = useCallback(
+    (evt: NotificationActionEvent) => {
+      const actionTime = evt.timestamp || Date.now();
+
+      if (evt.action === 'finish_workout') {
+        setActiveTab('train');
+        window.setTimeout(() => {
+          finishWorkoutActionRef.current();
+        }, 120);
+        return;
+      }
+
+      if (evt.action === 'snooze_finish_30') {
+        setSnapshot((prev) => {
+          if (!prev) return prev;
+          const next = cloneSnapshot(prev);
+          next.activeWorkout.lastActivityAt = actionTime;
+          next.activeWorkout.finishReminderNotifiedAt = null;
+          next.activeWorkout.lastUpdatedAt = Date.now();
+          void persistSnapshot(next);
+          if (next.settings.notificationsEnabled) {
+            void scheduleWorkoutFinishReminder(
+              actionTime + 30 * 60_000,
+              next.activeWorkout.sessionName || 'Training',
+              30,
+              true
+            );
+          }
+          return next;
+        });
+        setFinishReminderDue(false);
+        showToast('Erinnerung um 30 Min verschoben');
+        return;
+      }
+
+      if (evt.action === 'extend_30') {
+        timerFinishedAlertedRef.current = false;
+        let notifPayload: { targetEndTime: number; exerciseName?: string; enabled: boolean } | null =
+          null;
+
+        setSnapshot((prev) => {
+          if (!prev) return prev;
+          const next = cloneSnapshot(prev);
+          const ext = extendRestTimerBySeconds(next, evt.seconds ?? 30, actionTime);
+          void persistSnapshot(next);
+          notifPayload = {
+            targetEndTime: ext.targetEndTime,
+            exerciseName: ext.exerciseName,
+            enabled: next.settings.notificationsEnabled
+          };
+          scheduleFinishReminderForDraft(next, actionTime);
+          return next;
+        });
+
+        if (notifPayload) {
+          const p = notifPayload as {
+            targetEndTime: number;
+            exerciseName?: string;
+            enabled: boolean;
+          };
+          if (p.enabled && p.targetEndTime > Date.now()) {
+            void scheduleRestTimerNotification(p.targetEndTime, p.exerciseName, true, {
+              showOngoingControls: true
+            });
+          }
+        }
+        showToast('+30s Pause über Benachrichtigung verlängert');
+        return;
+      }
+
+      if (evt.action === 'next_set') {
+        timerFinishedAlertedRef.current = false;
+        let nextSideEffect: {
+          allExercisesDone: boolean;
+          targetEndTime: number | null;
+          exerciseName: string;
+          nextExerciseName: string | null;
+          restSeconds: number;
+          isNewPR: boolean;
+          weight: number;
+          enabled: boolean;
+        } | null = null;
+
+        setSnapshot((prev) => {
+          if (!prev) return prev;
+          const next = cloneSnapshot(prev);
+          const res = advanceNextSetOrExercise(next, actionTime);
+          void persistSnapshot(next);
+          if (res.completedSet) {
+            nextSideEffect = {
+              allExercisesDone: res.allExercisesDone,
+              targetEndTime: next.activeWorkout.restTimerTargetEndTime,
+              exerciseName: res.exerciseName,
+              nextExerciseName: res.nextExerciseName,
+              restSeconds: res.restSeconds,
+              isNewPR: res.isNewPR,
+              weight: res.weight,
+              enabled: next.settings.notificationsEnabled
+            };
+            scheduleFinishReminderForDraft(next, actionTime);
+          }
+          return next;
+        });
+
+        if (nextSideEffect) {
+          const se = nextSideEffect as {
+            allExercisesDone: boolean;
+            targetEndTime: number | null;
+            exerciseName: string;
+            nextExerciseName: string | null;
+            restSeconds: number;
+            isNewPR: boolean;
+            weight: number;
+            enabled: boolean;
+          };
+          if (se.allExercisesDone) {
+            void cancelRestTimerNotification();
+            nextMotivation('exercise_done');
+            showToast('Letzter Satz erledigt — Session bereit zum Abschließen!');
+          } else {
+            if (se.isNewPR) {
+              nextMotivation('new_pr', { exerciseName: se.exerciseName, weight: se.weight });
+            } else {
+              nextMotivation('set_done');
+            }
+            if (se.enabled && se.targetEndTime && se.targetEndTime > Date.now()) {
+              void scheduleRestTimerNotification(
+                se.targetEndTime,
+                se.nextExerciseName ?? se.exerciseName,
+                true,
+                {
+                  restSeconds: se.restSeconds,
+                  nextActionLabel: '→ Nächster Satz',
+                  showOngoingControls: true
+                }
+              );
+            }
+            showToast(`Satz abgehakt: ${se.exerciseName}`);
+          }
+        }
+      }
+    },
+    [nextMotivation, scheduleFinishReminderForDraft, showToast]
+  );
+
+  // Subscribe to live background notification actions + drain queued actions
+  useEffect(() => {
+    const unsubscribe = subscribeNotificationActions(applyNotificationAction);
+
+    const drain = () => {
+      void drainPendingNotificationActions().then((actions) => {
+        actions.forEach((act) => applyNotificationAction(act));
+      });
+    };
+
+    const onVisOrFocus = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        drain();
+      }
+    };
+
+    if (snapshot && !drainedOnBootRef.current) {
+      drainedOnBootRef.current = true;
+      drain();
+    }
+
+    document.addEventListener('visibilitychange', onVisOrFocus);
+    window.addEventListener('focus', onVisOrFocus);
+
+    return () => {
+      unsubscribe();
+      document.removeEventListener('visibilitychange', onVisOrFocus);
+      window.removeEventListener('focus', onVisOrFocus);
+    };
+  }, [snapshot !== null, applyNotificationAction]);
+
+  // Wall-clock Rest Timer Loop + 30/60m Finish Reminder Check
   useEffect(() => {
     if (!snapshot) return;
 
     const syncClock = () => {
+      const now = Date.now();
       const aw = snapshot.activeWorkout;
       const rem = computeRemainingSeconds(
         aw.restTimerTargetEndTime,
         aw.restTimerPausedRemaining,
-        aw.restTimerTotalSeconds
+        aw.restTimerTotalSeconds,
+        now
       );
       setRemainingSeconds(rem);
 
@@ -237,7 +447,7 @@ export function App() {
         if (
           !Capacitor.isNativePlatform() &&
           typeof document !== 'undefined' &&
-          document.visibilityState === 'hidden' &&
+          (document.visibilityState === 'hidden' || !document.hasFocus()) &&
           snapshot.settings.notificationsEnabled
         ) {
           const activeEx = snapshot.exercises.find(
@@ -256,6 +466,27 @@ export function App() {
           draft.activeWorkout.restTimerPausedRemaining = 0;
         });
       }
+
+      const reminderMin = snapshot.settings.workoutFinishReminderMinutes ?? 30;
+      const due = isWorkoutFinishReminderDue(aw, reminderMin, now);
+      setFinishReminderDue(due);
+      if (due && aw.finishReminderNotifiedAt === null) {
+        commitSnapshot((draft) => {
+          draft.activeWorkout.finishReminderNotifiedAt = now;
+        });
+        if (
+          !Capacitor.isNativePlatform() &&
+          typeof document !== 'undefined' &&
+          (document.visibilityState === 'hidden' || !document.hasFocus()) &&
+          snapshot.settings.notificationsEnabled
+        ) {
+          void sendImmediateNotification(
+            'Training noch aktiv ⏱️',
+            `${aw.sessionName || 'Dein Training'} läuft seit über ${reminderMin} Min — jetzt abschließen?`,
+            'kora-finish-reminder'
+          );
+        }
+      }
     };
 
     syncClock();
@@ -271,6 +502,22 @@ export function App() {
       document.removeEventListener('visibilitychange', onVis);
     };
   }, [snapshot, playCompletionBeep, showToast, commitSnapshot]);
+
+  const gamificationStats = useMemo(
+    () =>
+      snapshot
+        ? computeGamificationStats(snapshot.history, snapshot.exercises)
+        : {
+            totalSessions: 0,
+            weeklyStreak: 0,
+            totalTonnes: 0,
+            totalPRs: 0,
+            level: 1,
+            rankTitle: 'Core Starter',
+            nextLevelProgressPct: 0
+          },
+    [snapshot]
+  );
 
   if (!snapshot) {
     return (
@@ -290,14 +537,22 @@ export function App() {
   const focusedExercise = snapshot.exercises.find(
     (e) => e.id === snapshot.activeWorkout.focusedExerciseId
   );
+  const effectiveSessionIds = getEffectiveSessionExerciseIds(snapshot);
 
-  const handleStartRestTimer = (seconds: number, exerciseNameOverride?: string) => {
+  const handleStartRestTimer = (
+    seconds: number,
+    exerciseNameOverride?: string,
+    nextActionLabel?: string
+  ) => {
     timerFinishedAlertedRef.current = false;
     const started = startWallClockTimer(seconds);
+    const now = Date.now();
     commitSnapshot((draft) => {
       draft.activeWorkout.restTimerTargetEndTime = started.restTimerTargetEndTime;
       draft.activeWorkout.restTimerTotalSeconds = started.restTimerTotalSeconds;
       draft.activeWorkout.restTimerPausedRemaining = null;
+      draft.activeWorkout.lastActivityAt = now;
+      draft.activeWorkout.finishReminderNotifiedAt = null;
     });
     if (snapshot.settings.notificationsEnabled) {
       const targetExerciseName = exerciseNameOverride ?? focusedExercise?.name;
@@ -306,7 +561,12 @@ export function App() {
           void scheduleRestTimerNotification(
             started.restTimerTargetEndTime,
             targetExerciseName,
-            true
+            true,
+            {
+              restSeconds: seconds,
+              nextActionLabel: nextActionLabel ?? '→ Nächster Satz',
+              showOngoingControls: true
+            }
           );
         }
       });
@@ -344,12 +604,17 @@ export function App() {
       draft.activeWorkout.restTimerTargetEndTime = nextTimer.restTimerTargetEndTime;
       draft.activeWorkout.restTimerTotalSeconds = nextTimer.restTimerTotalSeconds;
       draft.activeWorkout.restTimerPausedRemaining = nextTimer.restTimerPausedRemaining;
+      draft.activeWorkout.lastActivityAt = Date.now();
     });
     if (nextTimer.restTimerTargetEndTime !== null && snapshot.settings.notificationsEnabled) {
       void scheduleRestTimerNotification(
         nextTimer.restTimerTargetEndTime,
         focusedExercise?.name,
-        true
+        true,
+        {
+          restSeconds: nextTimer.restTimerTotalSeconds,
+          showOngoingControls: true
+        }
       );
     } else {
       void cancelRestTimerNotification();
@@ -366,41 +631,81 @@ export function App() {
   };
 
   const handleStartWorkout = (planId?: string) => {
+    const now = Date.now();
+    let updatedSnap: KoraSnapshot | null = null;
     commitSnapshot((draft) => {
-      draft.activeWorkout.isWorkoutActive = true;
-      if (planId) draft.activeWorkout.activePlanId = planId;
-      draft.activeWorkout.startedAt = draft.activeWorkout.startedAt ?? Date.now();
-      const plan = draft.plans.find((p) => p.id === draft.activeWorkout.activePlanId);
-      if (plan && plan.exerciseIds.length > 0 && !draft.activeWorkout.focusedExerciseId) {
-        draft.activeWorkout.focusedExerciseId = plan.exerciseIds[0];
+      if (planId && planId !== draft.activeWorkout.activePlanId) {
+        importPlanIntoSession(draft, planId, 'replace');
       }
+      draft.activeWorkout.isWorkoutActive = true;
+      draft.activeWorkout.startedAt = draft.activeWorkout.startedAt ?? now;
+      draft.activeWorkout.lastActivityAt = now;
+      draft.activeWorkout.finishReminderNotifiedAt = null;
+      const sessionIds = getEffectiveSessionExerciseIds(draft);
+      if (sessionIds.length > 0 && !draft.activeWorkout.focusedExerciseId) {
+        draft.activeWorkout.focusedExerciseId = sessionIds[0];
+      }
+      updatedSnap = draft;
     });
+    if (snapshot.settings.notificationsEnabled) {
+      void requestNotificationPermission();
+    }
+    if (updatedSnap) {
+      scheduleFinishReminderForDraft(updatedSnap, now);
+    }
+    nextMotivation('session_start');
     setActiveTab('train');
   };
 
   const handleFinishWorkout = () => {
-    const plan = snapshot.plans.find((p) => p.id === snapshot.activeWorkout.activePlanId) ?? snapshot.plans[0];
-    const planIds = new Set(plan?.exerciseIds ?? []);
-    const completedSummary = snapshot.exercises
-      .filter((ex) => planIds.has(ex.id))
+    const sessionIdSet = new Set(effectiveSessionIds);
+    const sessionExercises = effectiveSessionIds
+      .map((id) => snapshot.exercises.find((e) => e.id === id))
+      .filter((e): e is Exercise => Boolean(e))
+      .filter((e) => sessionIdSet.has(e.id));
+
+    const newPRs: Array<{ name: string; weight: number; previousPeak: number | null }> = [];
+    const completedSummary = sessionExercises
       .map((ex) => {
         const doneSets = ex.sets.filter((s) => s.done);
         if (doneSets.length === 0) return null;
         const maxWeight = Math.max(...doneSets.map((s) => s.weight));
+        const bestSet = doneSets.reduce(
+          (best, s) => (s.weight >= best.weight ? s : best),
+          doneSets[0]
+        );
         const volumeKg = doneSets.reduce((acc, s) => acc + s.weight * s.reps, 0);
+        const isNewPR = maxWeight > 0 && (ex.topWeight === null || maxWeight > ex.topWeight);
+        if (isNewPR) {
+          newPRs.push({
+            name: ex.name,
+            weight: maxWeight,
+            previousPeak: ex.topWeight
+          });
+        }
         return {
           exerciseId: ex.id,
           name: ex.name,
           category: ex.category,
           sets: doneSets.length,
           maxWeight,
-          volumeKg
+          volumeKg,
+          bestSetReps: bestSet.reps,
+          estimated1RM: computeEstimated1RM(bestSet.weight, bestSet.reps),
+          isNewPR
         };
       })
       .filter((item): item is NonNullable<typeof item> => Boolean(item));
 
     if (completedSummary.length === 0) {
-      showToast('Bitte hake zuerst mindestens einen Satz ab.');
+      commitSnapshot((draft) => {
+        resetSessionAfterWorkout(draft);
+      });
+      void cancelRestTimerNotification();
+      void cancelWorkoutFinishReminder();
+      setFinishReminderDue(false);
+      setCurrentMotivation('');
+      showToast('Session beendet');
       return;
     }
 
@@ -408,6 +713,9 @@ export function App() {
     const startedAt = snapshot.activeWorkout.startedAt ?? now - 40 * 60_000;
     const totalVolumeKg = completedSummary.reduce((acc, s) => acc + s.volumeKg, 0);
     const totalSets = completedSummary.reduce((acc, s) => acc + s.sets, 0);
+    const activePlan = snapshot.activeWorkout.activePlanId
+      ? snapshot.plans.find((p) => p.id === snapshot.activeWorkout.activePlanId)
+      : undefined;
 
     const record: WorkoutSessionRecord = {
       id: `sess_${now}`,
@@ -421,7 +729,7 @@ export function App() {
         minute: '2-digit'
       }),
       gym: snapshot.activeWorkout.gym,
-      planName: plan?.name ?? 'Workout',
+      planName: snapshot.activeWorkout.sessionName || activePlan?.name || 'Workout',
       durationMinutes: Math.max(1, Math.round((now - startedAt) / 60_000)),
       totalVolumeKg: Math.round(totalVolumeKg),
       totalSets,
@@ -430,27 +738,69 @@ export function App() {
 
     commitSnapshot((draft) => {
       draft.history.push(record);
-      // Update topWeight if new PR was hit, then reset done flags while keeping working weights
       draft.exercises.forEach((ex) => {
         const match = completedSummary.find((s) => s.exerciseId === ex.id);
         if (match && (ex.topWeight === null || match.maxWeight > ex.topWeight)) {
           ex.topWeight = match.maxWeight;
         }
-        ex.sets.forEach((s) => {
-          s.done = false;
-        });
       });
-      draft.activeWorkout.isWorkoutActive = false;
-      draft.activeWorkout.startedAt = null;
-      draft.activeWorkout.focusedExerciseId = null;
-      draft.activeWorkout.restTimerTargetEndTime = null;
-      draft.activeWorkout.restTimerPausedRemaining = null;
+      resetSessionAfterWorkout(draft);
     });
 
     void cancelRestTimerNotification();
-    showToast('Workout gespeichert & Progression aktualisiert!');
-    setActiveTab('insights');
-    scrollToTopSmooth();
+    void cancelWorkoutFinishReminder();
+    setFinishReminderDue(false);
+    setCurrentMotivation('');
+    setShowConfetti(true);
+    window.setTimeout(() => setShowConfetti(false), 3800);
+    setCelebrationData({
+      record,
+      newPRs,
+      headline: nextMotivation('session_complete')
+    });
+  };
+  finishWorkoutActionRef.current = handleFinishWorkout;
+
+  const handleSnoozeFinishReminder = () => {
+    const now = Date.now();
+    let updated: KoraSnapshot | null = null;
+    commitSnapshot((draft) => {
+      draft.activeWorkout.lastActivityAt = now;
+      draft.activeWorkout.finishReminderNotifiedAt = null;
+      updated = draft;
+    });
+    setFinishReminderDue(false);
+    if (updated && (updated as KoraSnapshot).settings.notificationsEnabled) {
+      void scheduleWorkoutFinishReminder(
+        now + 30 * 60_000,
+        (updated as KoraSnapshot).activeWorkout.sessionName || 'Training',
+        30,
+        true
+      );
+    }
+    showToast('Abschluss-Erinnerung um 30 Min verschoben');
+  };
+
+  const handleDiscardAndResetSession = () => {
+    commitSnapshot((draft) => {
+      resetSessionAfterWorkout(draft);
+    });
+    void cancelRestTimerNotification();
+    void cancelWorkoutFinishReminder();
+    setFinishReminderDue(false);
+    setCurrentMotivation('');
+    showToast('Session zurückgesetzt (Reihenfolge behalten)');
+  };
+
+  const handleStartEmptySession = () => {
+    commitSnapshot((draft) => {
+      draft.activeWorkout.activePlanId = null;
+      draft.activeWorkout.sessionName = 'Freie Session';
+      draft.activeWorkout.sessionExerciseIds = [];
+      draft.activeWorkout.removedInSessionIds = [];
+      draft.activeWorkout.focusedExerciseId = null;
+    });
+    showToast('Session geleert');
   };
 
   const handleSyncHealth = async () => {
@@ -580,23 +930,73 @@ export function App() {
         subtitle: payload.subtitle,
         badge: 'Kora KI',
         exerciseIds: payload.exerciseIds,
-        createdBy: 'ai'
+        createdBy: 'ai',
+        splitType: 'Custom'
       });
-      draft.activeWorkout.activePlanId = newId;
+      importPlanIntoSession(draft, newId, 'replace');
     });
-    showToast(`Plan "${payload.name}" übernommen!`);
+    showToast(`Plan "${payload.name}" in Session geladen!`);
   };
 
-  const handleExportBackup = () => {
-    const json = exportSnapshotToJson(snapshot);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `kora-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('Backup exportiert');
+  const handleExportBackup = async (mode: 'save' | 'share' = 'save') => {
+    if (isExportingBackup) return;
+    setIsExportingBackup(true);
+    try {
+      const result = await exportBackupFile(snapshot, mode);
+      showToast(result.message);
+    } finally {
+      setIsExportingBackup(false);
+    }
+  };
+
+  const handleAddRoadmapItem = (title: string) => {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    commitSnapshot((draft) => {
+      const list = Array.isArray(draft.roadmap) ? draft.roadmap : [];
+      list.unshift({
+        id: `rm_${Date.now()}`,
+        title: trimmed,
+        status: 'idea',
+        createdAt: Date.now()
+      });
+      draft.roadmap = list;
+    });
+    showToast('Zur Roadmap hinzugefügt');
+  };
+
+  const handleCycleRoadmapStatus = (id: string) => {
+    commitSnapshot((draft) => {
+      const list = Array.isArray(draft.roadmap) ? draft.roadmap : [];
+      draft.roadmap = list.map((item) => {
+        if (item.id !== id) return item;
+        const nextStatus =
+          item.status === 'idea'
+            ? 'planned'
+            : item.status === 'planned'
+              ? 'done'
+              : 'idea';
+        return { ...item, status: nextStatus };
+      });
+    });
+  };
+
+  const handleDeleteRoadmapItem = (id: string) => {
+    commitSnapshot((draft) => {
+      const list = Array.isArray(draft.roadmap) ? draft.roadmap : [];
+      draft.roadmap = list.filter((item) => item.id !== id);
+    });
+    showToast('Eintrag entfernt');
+  };
+
+  const handleCopyRoadmap = async () => {
+    const text = formatRoadmapForClipboard(snapshot.roadmap ?? []);
+    const copied = await copyTextToClipboard(text);
+    showToast(
+      copied
+        ? 'Roadmap in Zwischenablage kopiert'
+        : 'Zwischenablage blockiert — Export über JSON-Backup möglich'
+    );
   };
 
   const handleImportBackup = async (file: File) => {
@@ -628,10 +1028,21 @@ export function App() {
       });
     } else if (patch.notificationsEnabled === false) {
       void cancelRestTimerNotification();
+      void cancelWorkoutFinishReminder();
     }
+
+    let updated: KoraSnapshot | null = null;
     commitSnapshot((draft) => {
       draft.settings = { ...draft.settings, ...patch };
+      updated = draft;
     });
+
+    if (
+      updated &&
+      (patch.workoutFinishReminderMinutes !== undefined || patch.notificationsEnabled !== undefined)
+    ) {
+      scheduleFinishReminderForDraft(updated, Date.now());
+    }
   };
 
   const handleTestNotification = async () => {
@@ -667,12 +1078,12 @@ export function App() {
     showToast(`Automatisierung "${newCron.name}" aktiviert`);
   };
 
-  const showFloatingWorkoutPill =
-    snapshot.activeWorkout.isWorkoutActive ||
-    isTimerRunning ||
-    (snapshot.activeWorkout.restTimerPausedRemaining !== null &&
-      snapshot.activeWorkout.restTimerPausedRemaining > 0 &&
-      snapshot.activeWorkout.restTimerPausedRemaining !== snapshot.activeWorkout.restTimerTotalSeconds);
+  const showFloatingWorkoutPill = snapshot.activeWorkout.isWorkoutActive;
+  const isCoachTab = activeTab === 'coach';
+
+  const historyExercise = historyModalExerciseId
+    ? snapshot.exercises.find((e) => e.id === historyModalExerciseId) ?? null
+    : null;
 
   const showPhoneFrame = isDesktopViewport && phonePreview;
 
@@ -680,18 +1091,29 @@ export function App() {
     <div
       ref={appSurfaceRef}
       className={
-        showPhoneFrame
-          ? 'relative h-full w-full overflow-y-auto no-scrollbar pb-44'
-          : 'relative min-h-screen pb-44'
+        isCoachTab
+          ? `${
+              showPhoneFrame ? 'relative h-full w-full' : 'relative h-[100dvh]'
+            } overflow-hidden flex flex-col ${
+              showFloatingWorkoutPill
+                ? 'pb-[calc(var(--safe-bottom,0px)+9.8rem)]'
+                : 'pb-[calc(var(--safe-bottom,0px)+5.3rem)]'
+            }`
+          : showPhoneFrame
+            ? 'relative h-full w-full overflow-y-auto overflow-x-clip no-scrollbar pb-44'
+            : 'relative min-h-screen overflow-x-clip pb-44'
       }
     >
       {/* Ambient Mesh Background */}
       <div className="kora-ambient-canvas" aria-hidden="true" />
 
+      {/* Confetti Overlay */}
+      <ConfettiCelebration active={showConfetti} />
+
       {/* Toast Notification */}
       {toastMsg && (
         <div
-          className="fixed left-1/2 -translate-x-1/2 z-50 liquid-glass-elevated rounded-full px-4 py-2 text-xs font-bold shadow-xl pointer-events-none"
+          className="fixed left-1/2 -translate-x-1/2 z-50 liquid-glass-elevated rounded-full px-4 py-2 text-[13px] font-bold shadow-xl pointer-events-none max-w-[90%] text-center"
           style={{ top: 'calc(var(--safe-top, 0px) + 4.5rem)' }}
         >
           {toastMsg}
@@ -703,7 +1125,7 @@ export function App() {
         userName={snapshot.settings.userName}
         activeGym={snapshot.activeWorkout.gym}
         gyms={snapshot.settings.gyms}
-        logoVariant={snapshot.settings.logoVariant || 'holmes'}
+        logoVariant={snapshot.settings.logoVariant || 'orbit'}
         readinessScore={latestHealth?.readinessScore ?? 85}
         onChangeGym={(gym) => {
           commitSnapshot((draft) => {
@@ -714,8 +1136,14 @@ export function App() {
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      {/* Main Content Container (exact same max-w-xl px-4 width as Floating Chrome) */}
-      <main className="relative z-10 mx-auto w-full max-w-xl px-4 pt-3">
+      {/* Main Content Container */}
+      <main
+        className={
+          isCoachTab
+            ? 'relative z-10 flex-1 min-h-0 flex flex-col overflow-hidden mx-auto w-full max-w-xl px-4 pt-2 pb-1'
+            : 'relative z-10 mx-auto w-full max-w-xl px-4 pt-3 overflow-x-clip'
+        }
+      >
         {activeTab === 'core' && (
           <CoreDashboardView
             userName={snapshot.settings.userName}
@@ -727,6 +1155,7 @@ export function App() {
             latestJournal={latestJournal}
             history={snapshot.history}
             isSyncingHealth={isSyncingHealth}
+            finishReminderDue={finishReminderDue}
             onSyncHealth={() => void handleSyncHealth()}
             onStartWorkout={handleStartWorkout}
             onResumeWorkout={() => {
@@ -750,55 +1179,130 @@ export function App() {
         {activeTab === 'train' && (
           <TrainView
             exercises={snapshot.exercises}
-            plans={snapshot.plans}
             activeWorkout={snapshot.activeWorkout}
             recoveredBannerVisible={recoveredBannerVisible}
-            onSelectPlan={(planId) =>
-              commitSnapshot((draft) => {
-                draft.activeWorkout.activePlanId = planId;
-              })
-            }
+            finishReminderDue={finishReminderDue}
+            currentMotivation={currentMotivation}
+            onStartEmptySession={handleStartEmptySession}
             onStartWorkout={() => handleStartWorkout()}
             onFinishWorkout={handleFinishWorkout}
+            onSnoozeFinishReminder={handleSnoozeFinishReminder}
+            onDiscardAndResetSession={handleDiscardAndResetSession}
             onFocusExercise={(exerciseId) =>
               commitSnapshot((draft) => {
                 draft.activeWorkout.focusedExerciseId = exerciseId || null;
-                if (exerciseId) {
-                  draft.activeWorkout.isWorkoutActive = true;
-                  draft.activeWorkout.startedAt = draft.activeWorkout.startedAt ?? Date.now();
-                }
               })
             }
-            onUpdateSet={(exId, setId, field, value) =>
+            onUpdateSet={(exId, setId, field, value) => {
+              const now = Date.now();
+              const wasActive = snapshot.activeWorkout.isWorkoutActive;
+              let updated: KoraSnapshot | null = null;
               commitSnapshot((draft) => {
-                draft.activeWorkout.isWorkoutActive = true;
-                draft.activeWorkout.startedAt = draft.activeWorkout.startedAt ?? Date.now();
+                if (draft.activeWorkout.isWorkoutActive) {
+                  draft.activeWorkout.lastActivityAt = now;
+                  draft.activeWorkout.finishReminderNotifiedAt = null;
+                }
                 draft.activeWorkout.focusedExerciseId = exId;
                 const ex = draft.exercises.find((e) => e.id === exId);
                 const st = ex?.sets.find((s) => s.id === setId);
                 if (st) st[field] = value;
-              })
-            }
+                updated = draft;
+              });
+              if (wasActive) {
+                setFinishReminderDue(false);
+                if (updated) scheduleFinishReminderForDraft(updated, now);
+              }
+            }}
             onToggleSetDone={(exId, setId) => {
+              const now = Date.now();
+              const sessionAlreadyActive = snapshot.activeWorkout.isWorkoutActive;
               let completedNow = false;
               let restSec = 90;
               let exName: string | undefined;
+              let isNewPR = false;
+              let setWeight = 0;
+              let exerciseCompletedNow = false;
+              let allSessionDoneNow = false;
+              let isHalfwayNow = false;
+              let nextActionLabel = '→ Nächster Satz';
+              let updatedSnap: KoraSnapshot | null = null;
+
               commitSnapshot((draft) => {
-                draft.activeWorkout.isWorkoutActive = true;
-                draft.activeWorkout.startedAt = draft.activeWorkout.startedAt ?? Date.now();
+                if (draft.activeWorkout.isWorkoutActive) {
+                  draft.activeWorkout.lastActivityAt = now;
+                  draft.activeWorkout.finishReminderNotifiedAt = null;
+                }
                 draft.activeWorkout.focusedExerciseId = exId;
+
                 const ex = draft.exercises.find((e) => e.id === exId);
                 const st = ex?.sets.find((s) => s.id === setId);
-                if (st) {
+                if (st && ex) {
                   st.done = !st.done;
-                  st.completedAt = st.done ? Date.now() : undefined;
+                  st.completedAt = st.done ? now : undefined;
                   completedNow = st.done;
-                  restSec = ex?.defaultRestSeconds ?? 90;
-                  exName = ex?.name;
+                  restSec = ex.defaultRestSeconds ?? 90;
+                  exName = ex.name;
+                  setWeight = st.weight;
+
+                  if (completedNow) {
+                    isNewPR = st.weight > 0 && (ex.topWeight === null || st.weight > ex.topWeight);
+                    const hasMoreInEx = ex.sets.some((s) => !s.done);
+                    exerciseCompletedNow = !hasMoreInEx;
+                    nextActionLabel = hasMoreInEx ? '→ Nächster Satz' : '→ Nächste Übung';
+
+                    const sessionIds = getEffectiveSessionExerciseIds(draft);
+                    const sessionExs = sessionIds
+                      .map((id) => draft.exercises.find((e) => e.id === id))
+                      .filter((e): e is Exercise => Boolean(e));
+                    const totalSets = sessionExs.reduce((acc, e) => acc + e.sets.length, 0);
+                    const doneSets = sessionExs.reduce(
+                      (acc, e) => acc + e.sets.filter((s) => s.done).length,
+                      0
+                    );
+                    allSessionDoneNow = totalSets > 0 && doneSets >= totalSets;
+                    isHalfwayNow =
+                      totalSets >= 4 &&
+                      doneSets === Math.ceil(totalSets / 2);
+                  }
                 }
+                updatedSnap = draft;
               });
+
+              if (!sessionAlreadyActive) {
+                if (completedNow) {
+                  showToast('Satz abgehakt — starte oben „Session starten“ für Player & Timer');
+                }
+                return;
+              }
+
+              setFinishReminderDue(false);
+              if (updatedSnap) {
+                scheduleFinishReminderForDraft(updatedSnap, now);
+              }
+
               if (completedNow) {
-                handleStartRestTimer(restSec, exName);
+                if (allSessionDoneNow) {
+                  void cancelRestTimerNotification();
+                  const msg = nextMotivation('exercise_done');
+                  showToast(`Alles erledigt! ${msg}`);
+                } else {
+                  if (isNewPR && exName) {
+                    const msg = nextMotivation('new_pr', {
+                      exerciseName: exName,
+                      weight: setWeight
+                    });
+                    showToast(`🏆 ${msg}`);
+                  } else if (exerciseCompletedNow) {
+                    const msg = nextMotivation('exercise_done');
+                    showToast(msg);
+                  } else if (isHalfwayNow) {
+                    const msg = nextMotivation('halfway');
+                    showToast(msg);
+                  } else {
+                    nextMotivation('set_done');
+                  }
+                  handleStartRestTimer(restSec, exName, nextActionLabel);
+                }
               }
             }}
             onAddSet={(exId) =>
@@ -830,20 +1334,24 @@ export function App() {
               });
               showToast('Notiz gespeichert');
             }}
-            onRemoveExerciseFromPlan={(exId) =>
+            onRemoveExerciseFromSession={(exId) =>
               commitSnapshot((draft) => {
-                const plan = draft.plans.find((p) => p.id === draft.activeWorkout.activePlanId);
-                if (plan) {
-                  plan.exerciseIds = plan.exerciseIds.filter((id) => id !== exId);
+                const current = getEffectiveSessionExerciseIds(draft);
+                draft.activeWorkout.sessionExerciseIds = current.filter((id) => id !== exId);
+                const removed = draft.activeWorkout.removedInSessionIds ?? [];
+                if (!removed.includes(exId)) {
+                  draft.activeWorkout.removedInSessionIds = [...removed, exId];
                 }
               })
             }
+            onReorderSessionExercises={(nextIds) =>
+              commitSnapshot((draft) => {
+                draft.activeWorkout.sessionExerciseIds = nextIds;
+              })
+            }
             onOpenAddExercise={() => setAddExerciseOpen(true)}
-            onStartRestTimer={handleStartRestTimer}
-            onAskAiPlanAdapter={() => {
-              setActiveTab('coach');
-              void handleSendCoachMessage('Erstelle einen 45-Min Express-Plan für heute');
-            }}
+            onOpenExerciseHistory={(exId) => setHistoryModalExerciseId(exId)}
+            onStartRestTimer={(sec) => handleStartRestTimer(sec)}
           />
         )}
 
@@ -862,6 +1370,12 @@ export function App() {
             modelName={snapshot.settings.geminiModel}
             isSending={isSendingCoach}
             onSendMessage={(p) => void handleSendCoachMessage(p)}
+            onStartNewChat={() => {
+              commitSnapshot((draft) => {
+                draft.coachMessages = [];
+              });
+              showToast('Neuer Chat gestartet');
+            }}
             onApplySuggestedPlan={handleApplySuggestedPlan}
             onOpenSettings={() => setSettingsOpen(true)}
           />
@@ -877,6 +1391,7 @@ export function App() {
                 draft.history = draft.history.filter((h) => h.id !== sessionId);
               })
             }
+            onOpenExerciseHistory={(exId) => setHistoryModalExerciseId(exId)}
           />
         )}
       </main>
@@ -890,7 +1405,7 @@ export function App() {
         totalSeconds={snapshot.activeWorkout.restTimerTotalSeconds}
         isTimerRunning={isTimerRunning}
         onToggleTimer={handleToggleTimer}
-        onAdd15s={() => handleAdjustTimer(15)}
+        onAdd30s={() => handleAdjustTimer(30)}
         onOpenTimerModal={() => setTimerModalOpen(true)}
       />
 
@@ -921,28 +1436,73 @@ export function App() {
         onReset={handleResetTimer}
         onSelectDuration={(sec) => handleStartRestTimer(sec)}
         onAdjust={handleAdjustTimer}
+        onStopSession={snapshot.activeWorkout.isWorkoutActive ? handleDiscardAndResetSession : undefined}
       />
 
       <AddExerciseModal
         isOpen={addExerciseOpen}
         activeGym={snapshot.activeWorkout.gym}
-        existingExerciseNames={snapshot.exercises.map((e) => e.name)}
+        activeTargetExerciseIds={effectiveSessionIds}
+        allExercises={snapshot.exercises}
+        history={snapshot.history}
         onClose={() => setAddExerciseOpen(false)}
-        onSave={(newEx: Exercise) => {
+        onAddExistingExercise={(exerciseId) => {
+          commitSnapshot((draft) => {
+            const current = getEffectiveSessionExerciseIds(draft);
+            if (!current.includes(exerciseId)) {
+              draft.activeWorkout.sessionExerciseIds = [...current, exerciseId];
+            }
+            draft.activeWorkout.removedInSessionIds = (
+              draft.activeWorkout.removedInSessionIds ?? []
+            ).filter((id) => id !== exerciseId);
+          });
+          showToast('Zur Session hinzugefügt');
+        }}
+        onRemoveFromTarget={(exerciseId) => {
+          commitSnapshot((draft) => {
+            const current = getEffectiveSessionExerciseIds(draft);
+            draft.activeWorkout.sessionExerciseIds = current.filter((id) => id !== exerciseId);
+            const removed = draft.activeWorkout.removedInSessionIds ?? [];
+            if (!removed.includes(exerciseId)) {
+              draft.activeWorkout.removedInSessionIds = [...removed, exerciseId];
+            }
+          });
+          showToast('Aus Session entfernt');
+        }}
+        onSaveNewExercise={(newEx: Exercise) => {
           commitSnapshot((draft) => {
             draft.exercises.push(newEx);
-            const plan = draft.plans.find((p) => p.id === draft.activeWorkout.activePlanId);
-            if (plan) plan.exerciseIds.push(newEx.id);
+            const current = getEffectiveSessionExerciseIds(draft);
+            draft.activeWorkout.sessionExerciseIds = [...current, newEx.id];
           });
           showToast(`"${newEx.name}" hinzugefügt`);
         }}
+      />
+
+      <ExerciseHistoryModal
+        exercise={historyExercise}
+        history={snapshot.history}
+        onClose={() => setHistoryModalExerciseId(null)}
+      />
+
+      <SessionCelebrationModal
+        data={celebrationData}
+        stats={gamificationStats}
+        onViewInsights={() => {
+          setCelebrationData(null);
+          setActiveTab('insights');
+          scrollToTopSmooth();
+        }}
+        onClose={() => setCelebrationData(null)}
       />
 
       <SettingsModal
         isOpen={settingsOpen}
         settings={snapshot.settings}
         cronSchedules={snapshot.cronSchedules}
+        roadmap={snapshot.roadmap ?? []}
         isSendingCoach={isSendingCoach}
+        isExportingBackup={isExportingBackup}
         hasPersonalLocalSeed={hasPersonalLocalSeed}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={handleUpdateSettings}
@@ -950,9 +1510,13 @@ export function App() {
         onRunCronNow={(cronId) => void handleRunCronNow(cronId)}
         onAddCron={handleAddCron}
         onTestNotification={() => void handleTestNotification()}
-        onExportBackup={handleExportBackup}
+        onExportBackup={(mode) => void handleExportBackup(mode)}
         onImportBackup={(f) => void handleImportBackup(f)}
         onSwitchSeed={(source) => void handleSwitchSeed(source)}
+        onAddRoadmapItem={handleAddRoadmapItem}
+        onCycleRoadmapStatus={handleCycleRoadmapStatus}
+        onDeleteRoadmapItem={handleDeleteRoadmapItem}
+        onCopyRoadmap={() => void handleCopyRoadmap()}
       />
     </div>
   );

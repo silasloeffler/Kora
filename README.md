@@ -14,7 +14,7 @@ It unifies **strength training**, **mental health journaling**, **Health Connect
    - **Wall-Clock Rest Timer**: Stores exact target completion timestamps (`restTimerTargetEndTime`) rather than relying solely on in-memory `setInterval` ticks, keeping rest countdowns accurate across app switches and device sleep.
 
 2. **Minimalist Liquid Glass Design System (Dark & Light Mode + Custom Accent Palette)**
-   - Borderless `0.5px`-hairline Gaussian blur surfaces (`backdrop-filter: blur(...) saturate(...)`), OLED black `#000000` Dark Mode, `#f5f5f7` Light Mode, user-customizable contrast accent palette (default `#fa2d48`), 4 selectable Core-Dot brand marks, floating top/bottom pill bars with sliding liquid-bubble transitions, Android edge-to-edge camera safe-area handling, and an interactive Laptop Phone Preview bezel (`412×892`).
+   - Borderless `0.5px`-hairline Gaussian blur surfaces (`backdrop-filter: blur(...) saturate(...)`), OLED black `#000000` Dark Mode, `#f5f5f7` Light Mode, user-customizable contrast accent palette (default `#fa2d48`), the single **Kora Orbit** brand mark (Core + Orbit + Moon), floating top/bottom pill bars with sliding liquid-bubble transitions, Android edge-to-edge camera safe-area handling, and an interactive Laptop Phone Preview bezel (`412×892`).
    - **Minimalist Black & White Exercise Visualizations**: Custom architectural SVG line-art illustrations for 18 biomechanical movement patterns with subtle target-muscle highlights that adapt to Dark and Light themes.
    - **82-Exercise Structured Catalog**: Searchable and filterable catalog (`src/data/exerciseCatalog.ts`) spanning Machine, Cable, Dumbbell, Barbell, and Bodyweight/Rings movements across all 6 major muscle groups, plus inline studio seat/setup notes.
 
@@ -72,6 +72,10 @@ Copy `.env.example` to `.env.local` and add `VITE_GEMINI_API_KEY` — or enter y
   cd android && ./gradlew assembleDebug
   ```
   *(Outputs `app/build/outputs/apk/debug/app-debug.apk`; local `.apk` artifacts remain excluded via `.gitignore`.)*
+  `npm run cap:sync` also copies the `android-native/` overlay (native sources, manifest, Kora Orbit launcher icons) into `android/`.
+
+### Brand Icons (Kora Orbit)
+`npm run icons` regenerates every icon from one geometry source (`scripts/generate-brand-icons.mjs`): favicon, PWA icons (any / maskable / monochrome), Apple touch icon, notification badge, and the Android adaptive icon incl. `<monochrome>` layer for **Nothing OS / Android 13+ themed icons**, legacy mipmaps and the `ic_stat_kora` status-bar icon.
 
 ---
 

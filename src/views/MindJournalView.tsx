@@ -137,7 +137,7 @@ export const MindJournalView: React.FC<MindJournalViewProps> = ({
         </div>
 
         <div className="space-y-2 pt-2 border-t kora-hairline-divider">
-          <p className="text-xs font-medium kora-muted">Kontext &amp; Körpergefühl</p>
+          <p className="text-[13px] font-medium kora-muted">Kontext &amp; Körpergefühl</p>
           <div className="flex flex-wrap gap-1.5">
             {PRESET_TAGS.map((tag) => {
               const active = selectedTags.includes(tag);
@@ -148,7 +148,7 @@ export const MindJournalView: React.FC<MindJournalViewProps> = ({
                   onClick={() => toggleTag(tag)}
                   className={`kora-chip ${
                     active ? 'is-active' : ''
-                  } min-h-[40px] px-3.5 py-1.5 rounded-full text-xs cursor-pointer active:scale-95 transition`}
+                  } min-h-[42px] px-3.5 py-1.5 rounded-full text-[13px] cursor-pointer active:scale-95 transition`}
                 >
                   {tag}
                 </button>
@@ -158,7 +158,7 @@ export const MindJournalView: React.FC<MindJournalViewProps> = ({
         </div>
 
         <div className="space-y-2">
-          <label htmlFor="mind-note" className="block text-xs font-medium kora-muted">
+          <label htmlFor="mind-note" className="block text-[13px] font-medium kora-muted">
             Gedanken, Regeneration &amp; körperliche Signale
           </label>
           <textarea
@@ -167,14 +167,14 @@ export const MindJournalView: React.FC<MindJournalViewProps> = ({
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Wie fühlst du dich heute körperlich & mental? Gibt es Schwachstellen, Muskelkater oder Stressfaktoren?"
-            className="w-full rounded-2xl liquid-pill p-3 text-xs leading-relaxed focus:outline-none"
+            className="w-full rounded-2xl liquid-pill p-3.5 text-[14px] leading-relaxed focus:outline-none"
           />
         </div>
 
         <button
           type="submit"
           disabled={isGeneratingReflection}
-          className="btn-accent w-full min-h-[48px] py-3 rounded-full font-semibold text-xs flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-50 transition"
+          className="btn-accent w-full min-h-[50px] py-3 rounded-full font-semibold text-[13.5px] flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-50 transition"
         >
           {justSaved ? (
             <>

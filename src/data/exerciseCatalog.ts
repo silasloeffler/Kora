@@ -1020,6 +1020,68 @@ export const EXERCISE_CATALOG: ExerciseCatalogItem[] = [
   }
 ];
 
+const GENERIC_MATCH_TOKENS = new Set([
+  'machine',
+  'maschine',
+  'gerät',
+  'kabel',
+  'kabelzug',
+  'kurzhantel',
+  'langhantel',
+  'multipresse',
+  'bodyweight',
+  'ringe',
+  'sitzend',
+  'stehend',
+  'liegend',
+  'beidarmig',
+  'einarmig',
+  'vorgebeugt',
+  'seil',
+  'stange',
+  'griff',
+  'schrägbank',
+  'flachbank'
+]);
+
+export function findMatchingExerciseForCatalogItem(
+  catalogId: string,
+  catalogName: string,
+  existingExercises: Exercise[]
+): Exercise | undefined {
+  const normTarget = catalogName.toLowerCase().trim();
+  const exact = existingExercises.find((ex) => ex.name.toLowerCase().trim() === normTarget);
+  if (exact) return exact;
+
+  const byPrefix = existingExercises.find(
+    (ex) => ex.id === catalogId || ex.id.startsWith(`${catalogId}_`)
+  );
+  if (byPrefix) return byPrefix;
+
+  const parenMatch = normTarget.match(/^([^(]+?)(?:\s*\(([^)]+)\))?$/);
+  const primaryPart = parenMatch?.[1]?.trim() ?? normTarget;
+  const aliasPart = parenMatch?.[2]?.trim();
+
+  const candidateParts = [primaryPart];
+  if (aliasPart && !aliasPart.includes('/')) {
+    candidateParts.push(aliasPart);
+  }
+
+  const tokens = candidateParts
+    .flatMap((part) => part.split('/'))
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 6 && !GENERIC_MATCH_TOKENS.has(t));
+
+  for (const token of tokens) {
+    const match = existingExercises.find((ex) => {
+      const exLower = ex.name.toLowerCase();
+      return exLower.includes(token);
+    });
+    if (match) return match;
+  }
+  return undefined;
+}
+
 export function createExerciseFromCatalogItem(
   item: ExerciseCatalogItem,
   activeGym: string

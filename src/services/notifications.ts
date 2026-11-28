@@ -1,14 +1,68 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 
 const REST_TIMER_NOTIFICATION_ID = 1001;
 const COACH_NOTIFICATION_ID = 1002;
 const TEST_NOTIFICATION_ID = 1003;
 
-const REST_TIMER_CHANNEL_ID = 'kora_rest_timer';
-const COACH_CHANNEL_ID = 'kora_coach';
+const REST_TIMER_CHANNEL_ID = 'kora_rest_timer_v2';
+const COACH_CHANNEL_ID = 'kora_coach_v2';
+const REST_ACTION_TYPE_ID = 'KORA_REST_ACTIONS';
+
+const WEB_ACTION_DB_NAME = 'KoraPendingActionsDB';
+const WEB_ACTION_STORE_NAME = 'actions';
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'prompt';
+
+export type NotificationActionType =
+  | 'extend_30'
+  | 'next_set'
+  | 'finish_workout'
+  | 'snooze_finish_30';
+
+export interface NotificationActionEvent {
+  id?: string;
+  action: NotificationActionType;
+  seconds?: number;
+  timestamp: number;
+}
+
+export interface ScheduleRestTimerOptions {
+  restSeconds?: number;
+  nextActionLabel?: string;
+  exerciseId?: string;
+  showOngoingControls?: boolean;
+}
+
+interface KoraRestNotificationPluginInterface {
+  initChannels(): Promise<void>;
+  scheduleRestTimer(options: {
+    targetEndTimeMs: number;
+    exerciseName: string;
+    restSeconds: number;
+    nextActionLabel: string;
+  }): Promise<void>;
+  cancelRestTimer(): Promise<void>;
+  scheduleFinishReminder(options: {
+    targetTimeMs: number;
+    planName: string;
+    minutes: number;
+  }): Promise<void>;
+  cancelFinishReminder(): Promise<void>;
+  showImmediateNotification(options: {
+    title: string;
+    body: string;
+    tag: string;
+  }): Promise<{ sent: boolean }>;
+  drainPendingActions(): Promise<{ actions: NotificationActionEvent[] }>;
+  addListener(
+    eventName: 'notificationAction',
+    listenerFunc: (event: NotificationActionEvent) => void
+  ): Promise<PluginListenerHandle>;
+}
+
+const KoraRestNotification =
+  registerPlugin<KoraRestNotificationPluginInterface>('KoraRestNotification');
 
 function isNativePlatform(): boolean {
   try {
@@ -78,6 +132,12 @@ export async function initNotificationChannels(): Promise<void> {
   }
 
   try {
+    await KoraRestNotification.initChannels();
+  } catch {
+    // Fallback to standard LocalNotifications channels below
+  }
+
+  try {
     await LocalNotifications.createChannel({
       id: REST_TIMER_CHANNEL_ID,
       name: 'Satzpausen-Timer',
@@ -97,8 +157,20 @@ export async function initNotificationChannels(): Promise<void> {
       visibility: 1,
       vibration: true
     });
+
+    await LocalNotifications.registerActionTypes({
+      types: [
+        {
+          id: REST_ACTION_TYPE_ID,
+          actions: [
+            { id: 'extend_30', title: '+30s Pause', foreground: false },
+            { id: 'next_set', title: '→ Nächster Satz', foreground: false }
+          ]
+        }
+      ]
+    });
   } catch {
-    // No-op on platforms without notification channels (e.g. iOS/Web)
+    // No-op on platforms without notification channels
   }
 }
 
@@ -154,6 +226,11 @@ export async function requestNotificationPermission(): Promise<boolean> {
 export async function cancelRestTimerNotification(): Promise<void> {
   try {
     if (isNativePlatform()) {
+      try {
+        await KoraRestNotification.cancelRestTimer();
+      } catch {
+        // Ignore if custom plugin unavailable
+      }
       await LocalNotifications.cancel({
         notifications: [{ id: REST_TIMER_NOTIFICATION_ID }]
       });
@@ -170,7 +247,8 @@ export async function cancelRestTimerNotification(): Promise<void> {
 export async function scheduleRestTimerNotification(
   targetEndTimeMs: number,
   exerciseName?: string,
-  enabled: boolean = true
+  enabled: boolean = true,
+  options?: ScheduleRestTimerOptions
 ): Promise<void> {
   await cancelRestTimerNotification();
 
@@ -178,7 +256,9 @@ export async function scheduleRestTimerNotification(
     return;
   }
 
-  const cleanExercise = exerciseName?.trim();
+  const cleanExercise = exerciseName?.trim() ?? '';
+  const nextActionLabel = options?.nextActionLabel?.trim() || '→ Nächster Satz';
+  const restSeconds = options?.restSeconds ?? 90;
   const title = 'Satzpause beendet 💪';
   const body = cleanExercise
     ? `Weiter geht's mit ${cleanExercise} — nächster Satz!`
@@ -191,23 +271,34 @@ export async function scheduleRestTimerNotification(
         return;
       }
 
-      await LocalNotifications.schedule({
-        notifications: [
-          {
-            id: REST_TIMER_NOTIFICATION_ID,
-            title,
-            body,
-            schedule: {
-              at: new Date(targetEndTimeMs),
-              allowWhileIdle: true
-            },
-            channelId: REST_TIMER_CHANNEL_ID,
-            smallIcon: 'ic_stat_kora',
-            iconColor: '#fa2d48'
-          }
-        ]
-      });
-      return;
+      try {
+        await KoraRestNotification.scheduleRestTimer({
+          targetEndTimeMs,
+          exerciseName: cleanExercise,
+          restSeconds,
+          nextActionLabel
+        });
+        return;
+      } catch {
+        await LocalNotifications.schedule({
+          notifications: [
+            {
+              id: REST_TIMER_NOTIFICATION_ID,
+              title,
+              body,
+              actionTypeId: REST_ACTION_TYPE_ID,
+              schedule: {
+                at: new Date(targetEndTimeMs),
+                allowWhileIdle: true
+              },
+              channelId: REST_TIMER_CHANNEL_ID,
+              smallIcon: 'ic_stat_kora',
+              iconColor: '#fa2d48'
+            }
+          ]
+        });
+        return;
+      }
     }
 
     const activeSw = await getActiveServiceWorker();
@@ -215,11 +306,214 @@ export async function scheduleRestTimerNotification(
       type: 'SCHEDULE_TIMER',
       targetEndTime: targetEndTimeMs,
       title,
-      body
+      body,
+      exerciseId: options?.exerciseId ?? '',
+      exerciseName: cleanExercise,
+      restSeconds,
+      nextActionLabel,
+      showOngoingControls: options?.showOngoingControls ?? true
     });
   } catch {
     // Non-fatal fallback
   }
+}
+
+export async function cancelWorkoutFinishReminder(): Promise<void> {
+  try {
+    if (isNativePlatform()) {
+      await KoraRestNotification.cancelFinishReminder();
+      return;
+    }
+    const activeSw = await getActiveServiceWorker();
+    activeSw?.postMessage({ type: 'CANCEL_FINISH_REMINDER' });
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function scheduleWorkoutFinishReminder(
+  targetTimeMs: number,
+  planName: string,
+  minutes: number,
+  enabled: boolean = true
+): Promise<void> {
+  await cancelWorkoutFinishReminder();
+  if (!enabled || minutes <= 0 || !Number.isFinite(targetTimeMs) || targetTimeMs <= Date.now()) {
+    return;
+  }
+
+  try {
+    if (isNativePlatform()) {
+      const permission = await LocalNotifications.checkPermissions();
+      if (permission.display !== 'granted') return;
+      await KoraRestNotification.scheduleFinishReminder({
+        targetTimeMs,
+        planName,
+        minutes
+      });
+      return;
+    }
+
+    const activeSw = await getActiveServiceWorker();
+    activeSw?.postMessage({
+      type: 'SCHEDULE_FINISH_REMINDER',
+      targetTime: targetTimeMs,
+      planName,
+      minutes
+    });
+  } catch {
+    // Non-fatal
+  }
+}
+
+function isKnownNotificationAction(value: unknown): value is NotificationActionType {
+  return (
+    value === 'extend_30' ||
+    value === 'next_set' ||
+    value === 'finish_workout' ||
+    value === 'snooze_finish_30'
+  );
+}
+
+export async function drainPendingNotificationActions(): Promise<NotificationActionEvent[]> {
+  if (isNativePlatform()) {
+    try {
+      const res = await KoraRestNotification.drainPendingActions();
+      return (res.actions ?? []).filter((a) => isKnownNotificationAction(a?.action));
+    } catch {
+      return [];
+    }
+  }
+
+  if (typeof indexedDB === 'undefined') {
+    return [];
+  }
+
+  try {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(WEB_ACTION_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const database = req.result;
+        if (!database.objectStoreNames.contains(WEB_ACTION_STORE_NAME)) {
+          database.createObjectStore(WEB_ACTION_STORE_NAME, {
+            keyPath: 'id',
+            autoIncrement: true
+          });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+
+    const items = await new Promise<NotificationActionEvent[]>((resolve, reject) => {
+      const tx = db.transaction(WEB_ACTION_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(WEB_ACTION_STORE_NAME);
+      const getAllReq = store.getAll();
+      getAllReq.onsuccess = () => {
+        const rows = (getAllReq.result ?? []) as Array<Record<string, unknown>>;
+        store.clear();
+        const valid = rows
+          .filter((r) => isKnownNotificationAction(r.action))
+          .map((r) => ({
+            id: r.id ? String(r.id) : undefined,
+            action: r.action as NotificationActionType,
+            seconds: typeof r.seconds === 'number' ? r.seconds : undefined,
+            timestamp: Number(r.timestamp) || Date.now()
+          }));
+        resolve(valid);
+      };
+      getAllReq.onerror = () => reject(getAllReq.error);
+    });
+
+    db.close();
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+export function subscribeNotificationActions(
+  handler: (event: NotificationActionEvent) => void
+): () => void {
+  const seenKeys = new Set<string>();
+  const dispatchUnique = (event: NotificationActionEvent) => {
+    const key = event.id || `${event.action}:${event.timestamp}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    if (seenKeys.size > 100) {
+      const first = seenKeys.values().next().value;
+      if (first) seenKeys.delete(first);
+    }
+    handler(event);
+  };
+
+  let disposed = false;
+  const cleanupHandles: Array<PluginListenerHandle> = [];
+
+  if (isNativePlatform()) {
+    void KoraRestNotification.addListener('notificationAction', (evt) => {
+      if (!disposed && isKnownNotificationAction(evt?.action)) {
+        dispatchUnique({
+          id: evt.id,
+          action: evt.action,
+          seconds: evt.seconds,
+          timestamp: Number(evt.timestamp) || Date.now()
+        });
+      }
+    })
+      .then((handle) => {
+        if (disposed) {
+          void handle.remove();
+        } else {
+          cleanupHandles.push(handle);
+        }
+      })
+      .catch(() => undefined);
+
+    void LocalNotifications.addListener('localNotificationActionPerformed', (act) => {
+      if (!disposed && isKnownNotificationAction(act?.actionId)) {
+        dispatchUnique({
+          action: act.actionId,
+          seconds: act.actionId === 'extend_30' ? 30 : undefined,
+          timestamp: Date.now()
+        });
+      }
+    })
+      .then((handle) => {
+        if (disposed) {
+          void handle.remove();
+        } else {
+          cleanupHandles.push(handle);
+        }
+      })
+      .catch(() => undefined);
+  }
+
+  const onSwMessage = (event: MessageEvent) => {
+    const data = event.data;
+    if (!data || data.type !== 'KORA_NOTIFICATION_ACTION') return;
+    if (!isKnownNotificationAction(data.action)) return;
+    dispatchUnique({
+      id: data.id ? String(data.id) : undefined,
+      action: data.action,
+      seconds: typeof data.seconds === 'number' ? data.seconds : undefined,
+      timestamp: Number(data.timestamp) || Date.now()
+    });
+  };
+
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker) {
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+  }
+
+  return () => {
+    disposed = true;
+    for (const h of cleanupHandles) {
+      void h.remove();
+    }
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker) {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    }
+  };
 }
 
 export async function sendImmediateNotification(
@@ -232,6 +526,15 @@ export async function sendImmediateNotification(
       const granted = await requestNotificationPermission();
       if (!granted) {
         return false;
+      }
+
+      try {
+        const res = await KoraRestNotification.showImmediateNotification({ title, body, tag });
+        if (res?.sent) {
+          return true;
+        }
+      } catch {
+        // Fallback to LocalNotifications plugin below
       }
 
       const channelId = tag.includes('timer') ? REST_TIMER_CHANNEL_ID : COACH_CHANNEL_ID;
@@ -270,9 +573,11 @@ export async function sendImmediateNotification(
       try {
         await reg.showNotification(title, {
           body,
-          icon: '/kora-icon.svg',
-          badge: '/kora-icon.svg',
+          icon: '/icons/kora-192.png',
+          badge: '/icons/kora-badge-96.png',
           tag,
+          silent: false,
+          vibrate: [200, 100, 200],
           renotify: true
         } as NotificationOptions);
         return true;
@@ -285,7 +590,7 @@ export async function sendImmediateNotification(
     if (NotificationApi) {
       new NotificationApi(title, {
         body,
-        icon: '/kora-icon.svg',
+        icon: '/icons/kora-192.png',
         tag
       });
       return true;

@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   adjustWallClockTimer,
@@ -6,9 +9,34 @@ import {
   startWallClockTimer
 } from '../services/timer';
 import {
+  cloneSnapshot,
+  CURRENT_SCHEMA_VERSION,
+  exportSnapshotToJson,
   mergeActiveWorkoutRecovery,
+  migrateSnapshot,
   parseImportedSnapshot
 } from '../services/storage';
+import {
+  buildBackupFilename,
+  formatRoadmapForClipboard
+} from '../services/backup';
+import {
+  advanceNextSetOrExercise,
+  extendRestTimerBySeconds,
+  importPlanIntoSession,
+  isWorkoutFinishReminderDue,
+  mergeReorderedOrderPreservingRemoved,
+  reorderListById,
+  resetSessionAfterWorkout
+} from '../services/workoutSession';
+import {
+  computeEstimated1RM,
+  computeExerciseAnalytics,
+  computeGamificationStats,
+  pickNextMotivation,
+  thinAxisIndices
+} from '../services/gamification';
+import { PLAN_TEMPLATES, materializePlanTemplate } from '../data/planTemplates';
 import { computeReadinessScore } from '../services/healthConnect';
 import { extractSuggestedPlan, isCronScheduleDueToday } from '../services/aiCoach';
 import {
@@ -22,8 +50,12 @@ import {
   readSyncLogoVariant,
   writeSyncLogoVariant
 } from '../components/KoraLogo';
-import { DEMO_SEED } from '../data/demoSeed';
-import { createExerciseFromCatalogItem, EXERCISE_CATALOG } from '../data/exerciseCatalog';
+import { DEFAULT_ROADMAP_ITEMS, DEMO_SEED } from '../data/demoSeed';
+import {
+  createExerciseFromCatalogItem,
+  EXERCISE_CATALOG,
+  findMatchingExerciseForCatalogItem
+} from '../data/exerciseCatalog';
 import { isForbiddenPath } from '../../scripts/privacy-check.mjs';
 
 describe('Wall-Clock Rest Timer (Background-safe across YouTube switches)', () => {
@@ -174,25 +206,24 @@ describe('Privacy Guard (Personal Data Separation)', () => {
 });
 
 describe('Logo Variants, Persistence & Background Notifications', () => {
-  it('exposes the 4 curated logo explorations including K·A·O and Holmes Wave Orbit', () => {
-    const ids = LOGO_VARIANTS.map((v) => v.id);
-    expect(ids).toEqual(expect.arrayContaining(['holmes', 'kao', 'orbital', 'eclipse']));
-    expect(ids.length).toBe(4);
-    expect(normalizeLogoVariant('yinyang')).toBe('holmes');
-    expect(normalizeLogoVariant('monogram')).toBe('kao');
-    expect(normalizeLogoVariant('compass')).toBe('orbital');
+  it('ships the single Kora Orbit mark and maps every legacy variant onto it', () => {
+    expect(LOGO_VARIANTS.map((v) => v.id)).toEqual(['orbit']);
+    for (const legacy of ['holmes', 'kao', 'orbital', 'eclipse', 'yinyang', 'monogram', 'compass']) {
+      expect(normalizeLogoVariant(legacy)).toBe('orbit');
+    }
+    expect(normalizeLogoVariant(undefined)).toBe('orbit');
   });
 
-  it('persists logoVariant across sync writes and backup imports', () => {
+  it('keeps legacy logoVariant values importable while always rendering Orbit', () => {
     writeSyncLogoVariant('kao');
-    expect(readSyncLogoVariant()).toBe('kao');
+    expect(readSyncLogoVariant()).toBe('orbit');
 
     const exported = JSON.stringify({
       ...DEMO_SEED,
       settings: { ...DEMO_SEED.settings, logoVariant: 'holmes' }
     });
     const imported = parseImportedSnapshot(exported);
-    expect(imported.settings.logoVariant).toBe('holmes');
+    expect(normalizeLogoVariant(imported.settings.logoVariant)).toBe('orbit');
   });
 
   it('safely handles background notification calls in non-browser/test runtimes', async () => {
@@ -202,5 +233,325 @@ describe('Logo Variants, Persistence & Background Notifications', () => {
       scheduleRestTimerNotification(Date.now() + 60_000, 'Chest Press', true)
     ).resolves.toBeUndefined();
     await expect(cancelRestTimerNotification()).resolves.toBeUndefined();
+  });
+});
+
+describe('Schema Migration Across Updates (v1 -> v2)', () => {
+  it('migrates a v1 snapshot without wiping weights, PRs, gym notes or history', () => {
+    const v1Raw = cloneSnapshot(DEMO_SEED);
+    delete v1Raw.schemaVersion;
+    delete v1Raw.activeWorkout.sessionExerciseIds;
+    delete v1Raw.activeWorkout.removedInSessionIds;
+    delete v1Raw.activeWorkout.sessionName;
+    delete v1Raw.settings.workoutFinishReminderMinutes;
+    v1Raw.exercises[0].topWeight = 195;
+    v1Raw.exercises[0].sets[0].weight = 142.5;
+    v1Raw.exercises[0].sets[0].done = true;
+
+    const migrated = migrateSnapshot(v1Raw);
+    expect(migrated.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
+    expect(migrated.exercises[0].topWeight).toBe(195);
+    expect(migrated.exercises[0].sets[0].weight).toBe(142.5);
+    expect(migrated.exercises[0].sets[0].done).toBe(true);
+    expect(migrated.settings.workoutFinishReminderMinutes).toBe(30);
+    expect(migrated.activeWorkout.sessionExerciseIds).toEqual(v1Raw.plans[0].exerciseIds);
+    expect(migrated.activeWorkout.sessionName).toBe(v1Raw.plans[0].name);
+  });
+
+  it('auto-resets stale >3h active workouts and clears unsolicited seed coach messages', () => {
+    const stale = cloneSnapshot(DEMO_SEED);
+    stale.activeWorkout.isWorkoutActive = true;
+    stale.activeWorkout.startedAt = Date.now() - 21 * 3600_000;
+    stale.activeWorkout.lastActivityAt = Date.now() - 21 * 3600_000;
+    stale.coachMessages = [
+      {
+        id: 'seed_proactive',
+        role: 'proactive',
+        content: 'Willkommen!',
+        createdAt: Date.now() - 1000
+      }
+    ];
+
+    const migratedStale = migrateSnapshot(stale);
+    expect(migratedStale.activeWorkout.isWorkoutActive).toBe(false);
+    expect(migratedStale.activeWorkout.startedAt).toBeNull();
+    expect(migratedStale.coachMessages).toEqual([]);
+
+    const activeChat = cloneSnapshot(DEMO_SEED);
+    activeChat.activeWorkout.isWorkoutActive = true;
+    activeChat.activeWorkout.startedAt = Date.now() - 20 * 60_000;
+    activeChat.activeWorkout.lastActivityAt = Date.now() - 5 * 60_000;
+    activeChat.coachMessages = [
+      { id: 'u1', role: 'user', content: 'Hallo Kora', createdAt: Date.now() - 2000 },
+      { id: 'm1', role: 'assistant', content: 'Hi Silas!', createdAt: Date.now() - 1000 }
+    ];
+
+    const migratedActive = migrateSnapshot(activeChat);
+    expect(migratedActive.activeWorkout.isWorkoutActive).toBe(true);
+    expect(migratedActive.coachMessages.length).toBe(2);
+  });
+});
+
+describe('Drag-and-Drop Reorder, Session Reset & Plan Separation', () => {
+  it('reorders exercises by id and preserves new order while restoring removed exercises on reset', () => {
+    const original = ['A', 'B', 'C', 'D'];
+    // User removes B during workout and drags D to index 0 => ['D', 'A', 'C']
+    const reordered = reorderListById(['A', 'C', 'D'], 'D', 0);
+    expect(reordered).toEqual(['D', 'A', 'C']);
+
+    const merged = mergeReorderedOrderPreservingRemoved(original, reordered);
+    // B returns while D, A, C keep their drag-and-drop relative order
+    expect(merged).toEqual(['D', 'B', 'A', 'C']);
+  });
+
+  it('restores completed & deleted exercises after workout finish while preserving reordered order', () => {
+    const snap = cloneSnapshot(DEMO_SEED);
+    const planId = snap.plans[0].id;
+    const origIds = [...snap.plans[0].exerciseIds];
+    const removedId = origIds[1];
+    const movedId = origIds[3];
+
+    snap.activeWorkout.activePlanId = planId;
+    snap.activeWorkout.isWorkoutActive = true;
+    snap.activeWorkout.sessionExerciseIds = reorderListById(
+      origIds.filter((id) => id !== removedId),
+      movedId,
+      0
+    );
+    snap.activeWorkout.removedInSessionIds = [removedId];
+    snap.exercises[0].sets[0].done = true;
+
+    resetSessionAfterWorkout(snap);
+
+    expect(snap.activeWorkout.isWorkoutActive).toBe(false);
+    expect(snap.activeWorkout.removedInSessionIds).toEqual([]);
+    expect(snap.exercises[0].sets[0].done).toBe(false);
+    expect(snap.plans[0].exerciseIds).toContain(removedId);
+    expect(snap.plans[0].exerciseIds.indexOf(movedId)).toBe(0);
+    expect(snap.activeWorkout.sessionExerciseIds).toEqual(snap.plans[0].exerciseIds);
+  });
+
+  it('imports a plan cleanly into session with replace vs append modes', () => {
+    const snap = cloneSnapshot(DEMO_SEED);
+    snap.activeWorkout.activePlanId = null;
+    snap.activeWorkout.sessionExerciseIds = [];
+
+    importPlanIntoSession(snap, snap.plans[1].id, 'replace');
+    expect(snap.activeWorkout.activePlanId).toBe(snap.plans[1].id);
+    expect(snap.activeWorkout.sessionExerciseIds).toEqual(snap.plans[1].exerciseIds);
+
+    importPlanIntoSession(snap, snap.plans[0].id, 'append');
+    expect(snap.activeWorkout.sessionExerciseIds?.length).toBe(snap.plans[0].exerciseIds.length);
+  });
+});
+
+describe('Background Notification Actions (+30s, Next Set) & 30/60m Finish Reminder', () => {
+  it('extends active rest timer by +30s and starts 30s if expired', () => {
+    const snap = cloneSnapshot(DEMO_SEED);
+    const now = 1_700_000_000_000;
+    snap.activeWorkout.focusedExerciseId = snap.exercises[0].id;
+    snap.activeWorkout.restTimerTargetEndTime = now + 20_000;
+
+    const ext1 = extendRestTimerBySeconds(snap, 30, now);
+    expect(ext1.targetEndTime).toBe(now + 50_000);
+    expect(ext1.exerciseName).toBe(snap.exercises[0].name);
+
+    // If timer already expired, starts fresh 30s from now
+    snap.activeWorkout.restTimerTargetEndTime = now - 5_000;
+    const ext2 = extendRestTimerBySeconds(snap, 30, now);
+    expect(ext2.targetEndTime).toBe(now + 30_000);
+  });
+
+  it('advances to next set/exercise directly from background notification action', () => {
+    const snap = cloneSnapshot(DEMO_SEED);
+    const now = 1_700_000_000_000;
+    const firstEx = snap.exercises[0];
+    snap.activeWorkout.focusedExerciseId = firstEx.id;
+
+    const res = advanceNextSetOrExercise(snap, now);
+    expect(res.completedSet).toBe(true);
+    expect(res.exerciseName).toBe(firstEx.name);
+    expect(firstEx.sets[0].done).toBe(true);
+    expect(snap.activeWorkout.isWorkoutActive).toBe(true);
+    expect(snap.activeWorkout.restTimerTargetEndTime).toBe(now + firstEx.defaultRestSeconds * 1000);
+  });
+
+  it('evaluates 30/60 minute inactivity finish reminder accurately', () => {
+    const now = 1_700_000_000_000;
+    const active = {
+      ...DEMO_SEED.activeWorkout,
+      isWorkoutActive: true,
+      startedAt: now - 40 * 60_000,
+      lastActivityAt: now - 31 * 60_000,
+      finishReminderNotifiedAt: null
+    };
+
+    expect(isWorkoutFinishReminderDue(active, 30, now)).toBe(true);
+    expect(isWorkoutFinishReminderDue(active, 60, now)).toBe(false);
+    expect(isWorkoutFinishReminderDue(active, 0, now)).toBe(false);
+
+    // Snoozed / notified after lastActivityAt should suppress re-trigger
+    expect(
+      isWorkoutFinishReminderDue(
+        { ...active, finishReminderNotifiedAt: now - 60_000 },
+        30,
+        now
+      )
+    ).toBe(false);
+  });
+});
+
+describe('Gamification, Exercise History Analytics & Plan Templates', () => {
+  it('computes e1RM, PRs, thinned non-overlapping axis ticks, and non-repeating motivations', () => {
+    expect(computeEstimated1RM(100, 10)).toBeCloseTo(133.3, 1);
+    expect(thinAxisIndices(60, 4)).toEqual([0, 20, 39, 59]);
+    expect(thinAxisIndices(3, 4)).toEqual([0, 1, 2]);
+
+    const ex = DEMO_SEED.exercises[0];
+    const analytics = computeExerciseAnalytics(ex, DEMO_SEED.history);
+    expect(analytics.allTimePR).toBe(150);
+    expect(analytics.points.length).toBeGreaterThanOrEqual(3);
+    expect(analytics.best1RM).toBeGreaterThan(100);
+
+    const stats = computeGamificationStats(DEMO_SEED.history, DEMO_SEED.exercises);
+    expect(stats.totalSessions).toBe(DEMO_SEED.history.length);
+    expect(stats.level).toBeGreaterThanOrEqual(1);
+
+    const first = pickNextMotivation('set_done');
+    const second = pickNextMotivation('set_done', undefined, first);
+    expect(second).not.toBe(first);
+  });
+
+  it('validates all curated PLAN_TEMPLATES against EXERCISE_CATALOG and reuses existing exercises', () => {
+    const catalogIds = new Set(EXERCISE_CATALOG.map((c) => c.id));
+    expect(PLAN_TEMPLATES.length).toBeGreaterThanOrEqual(5);
+
+    for (const tpl of PLAN_TEMPLATES) {
+      expect(tpl.catalogIds.length).toBeGreaterThanOrEqual(5);
+      for (const cid of tpl.catalogIds) {
+        expect(catalogIds.has(cid)).toBe(true);
+      }
+    }
+
+    const { plan, newExercises } = materializePlanTemplate(
+      PLAN_TEMPLATES[0].id,
+      DEMO_SEED.exercises,
+      'Studio North'
+    );
+    expect(plan.exerciseIds.length).toBe(PLAN_TEMPLATES[0].catalogIds.length);
+    // Should reuse matching existing exercises (e.g. Leg Press, Chest Press) rather than recreating all
+    expect(newExercises.length).toBeLessThan(PLAN_TEMPLATES[0].catalogIds.length);
+  });
+
+  it('does not false-match generic German equipment terms like Maschine across unrelated exercises', () => {
+    const situpEx = createExerciseFromCatalogItem(
+      EXERCISE_CATALOG.find((c) => c.id === 'cat_situp_machine')!,
+      'Studio North'
+    );
+    const hipThrust = EXERCISE_CATALOG.find((c) => c.id === 'cat_hip_thrust')!;
+    const inclinePress = EXERCISE_CATALOG.find((c) => c.id === 'cat_incline_chest_press')!;
+
+    expect(findMatchingExerciseForCatalogItem(hipThrust.id, hipThrust.name, [situpEx])).toBeUndefined();
+    expect(findMatchingExerciseForCatalogItem(inclinePress.id, inclinePress.name, [situpEx])).toBeUndefined();
+    expect(findMatchingExerciseForCatalogItem('cat_situp_machine', situpEx.name, [situpEx])?.id).toBe(situpEx.id);
+  });
+});
+
+describe('Mobile Scroll & Overflow Guardrails', () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const css = fs.readFileSync(path.resolve(testDir, '../index.css'), 'utf8');
+  const appTsx = fs.readFileSync(path.resolve(testDir, '../App.tsx'), 'utf8');
+
+  it('uses overflow-x: clip instead of overflow-x: hidden on html, body, and #root so vertical scrolling and position: sticky work', () => {
+    const rootSelectors = css.match(/(?:^|\n)\s*(?:html|body|#root)(?:\s*,\s*(?:html|body|#root))*\s*\{[^}]*\}/g) ?? [];
+    expect(rootSelectors.length).toBeGreaterThanOrEqual(2);
+    for (const block of rootSelectors) {
+      expect(block).not.toMatch(/overflow-x\s*:\s*hidden/);
+    }
+    expect(css).toMatch(/html\s*\{[^}]*overflow-x\s*:\s*clip/s);
+    expect(css).toMatch(/body\s*\{[^}]*overflow-x\s*:\s*clip/s);
+  });
+
+  it('does not apply overscroll-behavior-y: contain to body or #root', () => {
+    const bodyOrRootBlocks = css.match(/(?:^|\n)\s*(?:body|#root)(?:\s*,\s*(?:body|#root))*\s*\{[^}]*\}/g) ?? [];
+    for (const block of bodyOrRootBlocks) {
+      expect(block).not.toMatch(/overscroll-behavior-y\s*:\s*contain/);
+    }
+  });
+
+  it('uses overflow-x-clip instead of overflow-x-hidden on appSurface and main in App.tsx', () => {
+    expect(appTsx).not.toContain('overflow-x-hidden');
+    expect(appTsx).toContain('overflow-x-clip');
+  });
+});
+
+describe('Backup Export & Dynamic Roadmap', () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const backupPluginJava = fs.readFileSync(
+    path.resolve(testDir, '../../android-native/app/src/main/java/com/silasloeffler/kora/KoraBackupPlugin.java'),
+    'utf8'
+  );
+  const mainActivityJava = fs.readFileSync(
+    path.resolve(testDir, '../../android-native/app/src/main/java/com/silasloeffler/kora/MainActivity.java'),
+    'utf8'
+  );
+
+  it('builds a local calendar dated JSON backup filename', () => {
+    const fixedDate = new Date(2026, 10, 5, 9, 15, 0); // 2026-11-05 local
+    expect(buildBackupFilename(fixedDate)).toBe('kora-backup-2026-11-05.json');
+  });
+
+  it('populates default roadmap when missing, preserves custom items, and keeps intentional empty array', () => {
+    const legacy = cloneSnapshot(DEMO_SEED);
+    delete legacy.roadmap;
+    const migratedLegacy = migrateSnapshot(legacy);
+    expect(migratedLegacy.roadmap).toEqual(DEFAULT_ROADMAP_ITEMS);
+
+    const custom = cloneSnapshot(DEMO_SEED);
+    custom.roadmap = [
+      { id: 'rm_custom', title: 'CSV Export', status: 'idea', createdAt: 123456 }
+    ];
+    const migratedCustom = migrateSnapshot(custom);
+    expect(migratedCustom.roadmap).toEqual(custom.roadmap);
+
+    const cleared = cloneSnapshot(DEMO_SEED);
+    cleared.roadmap = [];
+    const migratedCleared = migrateSnapshot(cleared);
+    expect(migratedCleared.roadmap).toEqual([]);
+  });
+
+  it('round-trips custom roadmap entries via JSON export and import while stripping geminiApiKey', () => {
+    const snap = cloneSnapshot(DEMO_SEED);
+    snap.settings.geminiApiKey = 'AIzaSecretShouldNotExport';
+    snap.roadmap = [
+      { id: 'rm_1', title: 'Neue Beinpresse Übung', status: 'idea', createdAt: 1000 },
+      { id: 'rm_2', title: 'Live Capsule', desc: 'HyperOS', status: 'done', createdAt: 2000 }
+    ];
+
+    const json = exportSnapshotToJson(snap);
+    const reimported = parseImportedSnapshot(json);
+
+    expect(reimported.settings.geminiApiKey).toBe('');
+    expect(reimported.roadmap).toEqual(snap.roadmap);
+  });
+
+  it('formats roadmap items cleanly as Markdown checklist for clipboard copy', () => {
+    expect(formatRoadmapForClipboard([])).toBe('Keine Roadmap-Einträge vorhanden.');
+
+    const md = formatRoadmapForClipboard([
+      { id: '1', title: 'Live Capsule', desc: 'Sperrbildschirm', status: 'planned', createdAt: 1 },
+      { id: '2', title: 'Bugfix Export', status: 'done', createdAt: 2 },
+      { id: '3', title: 'Spontan-Modus', status: 'idea', createdAt: 3 }
+    ]);
+    expect(md).toContain('- [ ] Live Capsule (Geplant) — Sperrbildschirm');
+    expect(md).toContain('- [x] Bugfix Export');
+    expect(md).toContain('- [ ] Spontan-Modus (Idee)');
+  });
+
+  it('exposes native SAF Save As + FileProvider Share bridge in KoraBackupPlugin and registers it in MainActivity', () => {
+    expect(backupPluginJava).toContain('ACTION_CREATE_DOCUMENT');
+    expect(backupPluginJava).toContain('ACTION_SEND');
+    expect(backupPluginJava).toContain('FileProvider.getUriForFile');
+    expect(mainActivityJava).toContain('registerPlugin(KoraBackupPlugin.class);');
   });
 });

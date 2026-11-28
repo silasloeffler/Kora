@@ -33,8 +33,9 @@ interface CoreDashboardViewProps {
   latestJournal: JournalEntry | undefined;
   history: WorkoutSessionRecord[];
   isSyncingHealth: boolean;
+  finishReminderDue?: boolean;
   onSyncHealth: () => void;
-  onStartWorkout: (planId: string) => void;
+  onStartWorkout: (planId?: string) => void;
   onResumeWorkout: () => void;
   onNavigateTab: (tab: AppTab) => void;
   onRunProactiveCheckin: () => void;
@@ -50,6 +51,7 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
   latestJournal,
   history,
   isSyncingHealth,
+  finishReminderDue = false,
   onSyncHealth,
   onStartWorkout,
   onResumeWorkout,
@@ -57,7 +59,10 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
   onRunProactiveCheckin
 }) => {
   const readiness = latestHealth?.readinessScore ?? 85;
-  const activePlan = plans.find((p) => p.id === activeWorkout.activePlanId) ?? plans[0];
+  const activePlan = activeWorkout.activePlanId
+    ? plans.find((p) => p.id === activeWorkout.activePlanId)
+    : undefined;
+  const sessionTitle = activeWorkout.sessionName || activePlan?.name || 'Freie Session';
 
   return (
     <div className="space-y-5">
@@ -69,10 +74,10 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
           <button
             type="button"
             onClick={onSyncHealth}
-            className="liquid-pill min-h-[44px] rounded-full px-4 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer active:scale-95 transition"
+            className="liquid-pill min-h-[46px] rounded-full px-4 py-2 text-[13px] font-semibold flex items-center gap-1.5 cursor-pointer active:scale-95 transition"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${isSyncingHealth ? 'animate-spin text-accent' : 'kora-muted'}`}
+              className={`w-4 h-4 ${isSyncingHealth ? 'animate-spin text-accent' : 'kora-muted'}`}
             />
             <span>Sync</span>
           </button>
@@ -84,26 +89,33 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
         <div className="liquid-glass rounded-[24px] p-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="liquid-pill w-11 h-11 rounded-full flex items-center justify-center shrink-0">
+              <div className="liquid-pill w-12 h-12 rounded-full flex items-center justify-center shrink-0">
                 <Dumbbell className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="w-2 h-2 rounded-full bg-accent animate-pulse shrink-0" />
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-accent">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-accent">
                     Aktiv • {formatElapsedMinutes(activeWorkout.startedAt)}
                   </span>
+                  {finishReminderDue && (
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full liquid-pill text-accent">
+                      Abschluss offen
+                    </span>
+                  )}
                 </div>
-                <h2 className="text-[15px] font-semibold truncate mt-0.5">
-                  {activePlan?.name ?? 'Aktives Training'}
+                <h2 className="text-[16px] font-semibold truncate mt-0.5">
+                  {sessionTitle}
                 </h2>
-                <p className="text-xs kora-muted truncate">Direkt weitermachen</p>
+                <p className="text-[13px] kora-muted truncate">
+                  {finishReminderDue ? 'Training abschließen & zurücksetzen' : 'Direkt weitermachen'}
+                </p>
               </div>
             </div>
             <button
               type="button"
               onClick={onResumeWorkout}
-              className="btn-accent min-h-[44px] px-5 py-2.5 rounded-full font-semibold text-xs flex items-center gap-1.5 cursor-pointer shrink-0 hover:opacity-90 transition"
+              className="btn-accent min-h-[46px] px-5 py-2.5 rounded-full font-semibold text-[13px] flex items-center gap-1.5 cursor-pointer shrink-0 hover:opacity-90 transition"
             >
               <Play className="w-4 h-4 fill-current" />
               <span>Weiter</span>
@@ -114,20 +126,20 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
         <div className="liquid-glass rounded-[24px] p-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="liquid-pill w-11 h-11 rounded-full flex items-center justify-center shrink-0">
+              <div className="liquid-pill w-12 h-12 rounded-full flex items-center justify-center shrink-0">
                 <Dumbbell className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <p className="text-[15px] font-semibold tracking-tight">Heute trainieren</p>
-                <p className="text-xs kora-muted truncate">
-                  {activePlan?.name ?? 'Session wählen'}
+                <p className="text-[16px] font-semibold tracking-tight">Heute trainieren</p>
+                <p className="text-[13px] kora-muted truncate">
+                  {sessionTitle}
                 </p>
               </div>
             </div>
             <button
               type="button"
-              onClick={() => activePlan && onStartWorkout(activePlan.id)}
-              className="btn-accent min-h-[44px] px-5 py-2.5 rounded-full font-semibold text-xs flex items-center gap-1.5 cursor-pointer shrink-0 active:scale-95 transition"
+              onClick={() => onStartWorkout(activePlan?.id)}
+              className="btn-accent min-h-[46px] px-5 py-2.5 rounded-full font-semibold text-[13px] flex items-center gap-1.5 cursor-pointer shrink-0 active:scale-95 transition"
             >
               <Play className="w-4 h-4 fill-current" />
               <span>Starten</span>
@@ -188,21 +200,21 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
           <div className="flex items-center gap-2.5 min-w-0">
             <KoraBadge size="sm" />
             <div className="min-w-0 leading-tight">
-              <p className="text-[13px] font-semibold tracking-tight">Kora Coach</p>
-              <p className="text-[11px] kora-muted">Täglicher Check-in</p>
+              <p className="text-[14px] font-semibold tracking-tight">Kora Coach</p>
+              <p className="text-xs kora-muted">Täglicher Check-in</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onRunProactiveCheckin}
-            className="liquid-pill min-h-[44px] px-4 py-2 rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer hover:opacity-80 transition"
+            className="liquid-pill min-h-[46px] px-4 py-2 rounded-full text-[13px] font-medium flex items-center gap-1.5 cursor-pointer hover:opacity-80 transition"
           >
             <KoraLogo mono className="w-4 h-4" />
             <span>Check-in</span>
           </button>
         </div>
 
-        <p className="text-[13px] leading-relaxed opacity-85 whitespace-pre-line">
+        <p className="text-[14px] leading-relaxed opacity-85 whitespace-pre-line">
           <RichText
             text={
               latestCoachMessage?.content ??
@@ -212,27 +224,27 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
         </p>
 
         <div className="flex items-center justify-between pt-2 border-t kora-hairline-divider">
-          <span className="text-[11px] kora-muted tabular-nums">
+          <span className="text-xs kora-muted tabular-nums">
             {latestHealth?.steps.toLocaleString('de-DE') ?? '6.120'} Schritte •{' '}
             {latestHealth?.activeCalories ?? 290} kcal
           </span>
           <button
             type="button"
             onClick={() => onNavigateTab('coach')}
-            className="text-xs font-semibold text-accent flex items-center gap-0.5 cursor-pointer hover:opacity-80 transition min-h-[44px] px-3"
+            className="text-[13px] font-semibold text-accent flex items-center gap-0.5 cursor-pointer hover:opacity-80 transition min-h-[44px] px-3"
           >
             <span>Coach öffnen</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
+            <ArrowUpRight className="w-4 h-4" />
           </button>
         </div>
       </div>
 
       {/* Quick Navigation Pills */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar kora-scroll-fade pb-0.5">
         <button
           type="button"
           onClick={() => onNavigateTab('train')}
-          className="kora-chip min-h-[44px] px-4 py-2 rounded-full text-xs flex items-center gap-2 cursor-pointer shrink-0 active:scale-95 transition"
+          className="kora-chip min-h-[46px] px-4 py-2 rounded-full text-[13px] flex items-center gap-2 cursor-pointer shrink-0 active:scale-95 transition"
         >
           <Dumbbell className="w-4 h-4" />
           <span>Training</span>
@@ -240,7 +252,7 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigateTab('mind')}
-          className="kora-chip min-h-[44px] px-4 py-2 rounded-full text-xs flex items-center gap-2 cursor-pointer shrink-0 active:scale-95 transition"
+          className="kora-chip min-h-[46px] px-4 py-2 rounded-full text-[13px] flex items-center gap-2 cursor-pointer shrink-0 active:scale-95 transition"
         >
           <Brain className="w-4 h-4" />
           <span>Tagebuch</span>
@@ -248,7 +260,7 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigateTab('insights')}
-          className="kora-chip min-h-[44px] px-4 py-2 rounded-full text-xs flex items-center gap-2 cursor-pointer shrink-0 active:scale-95 transition"
+          className="kora-chip min-h-[46px] px-4 py-2 rounded-full text-[13px] flex items-center gap-2 cursor-pointer shrink-0 active:scale-95 transition"
         >
           <BarChart3 className="w-4 h-4" />
           <span>Verlauf</span>

@@ -1,10 +1,35 @@
-import { KoraSnapshot } from '../types/kora';
+import { KoraSnapshot, RoadmapItem } from '../types/kora';
 
 const now = Date.now();
 const dayMs = 86_400_000;
 const toDateKey = (ts: number) => new Date(ts).toISOString().slice(0, 10);
 
+export const DEFAULT_ROADMAP_ITEMS: RoadmapItem[] = [
+  {
+    id: 'rm_live_capsule',
+    title: 'Dynamic Island / Live Capsule',
+    desc: 'Timer & aktiver Satz auf Sperrbildschirm / Statusbar',
+    status: 'planned',
+    createdAt: 1700000000001
+  },
+  {
+    id: 'rm_progression',
+    title: 'Gewichts-Progression über die Zeit',
+    desc: 'Kraft-Kurven, e1RM & Volumen-Verlauf',
+    status: 'planned',
+    createdAt: 1700000000002
+  },
+  {
+    id: 'rm_dynamic_start',
+    title: 'Dynamischer Workout-Startscreen',
+    desc: 'Core-Ansicht passt sich aktivem Training an',
+    status: 'planned',
+    createdAt: 1700000000003
+  }
+];
+
 export const DEMO_SEED: KoraSnapshot = {
+  schemaVersion: 2,
   exercises: [
     {
       id: 'demo_leg_press',
@@ -148,6 +173,12 @@ export const DEMO_SEED: KoraSnapshot = {
       name: 'Full-Body Foundation',
       subtitle: 'Balanced 45-min machine & cable workout',
       badge: 'Core Plan',
+      splitType: 'Ganzkörper',
+      weeklyFrequency: 3,
+      defaultSetsPerExercise: 3,
+      defaultRestSeconds: 90,
+      progressionStepKg: 2.5,
+      notes: 'Fokus auf kontrollierte Exzentrik (2s ablassen) und +2,5 kg Steigerung sobald 3×10 sauber sitzen.',
       exerciseIds: [
         'demo_leg_press',
         'demo_lat_pulldown',
@@ -164,6 +195,12 @@ export const DEMO_SEED: KoraSnapshot = {
       name: 'Upper Body Push/Pull',
       subtitle: 'Chest, back, shoulders & arms focus',
       badge: 'Upper',
+      splitType: 'Oberkörper',
+      weeklyFrequency: 2,
+      defaultSetsPerExercise: 3,
+      defaultRestSeconds: 90,
+      progressionStepKg: 2.5,
+      notes: 'Abwechselnd Zug und Druck für frische Schultern und stabiles Volumen.',
       exerciseIds: [
         'demo_lat_pulldown',
         'demo_chest_press',
@@ -176,7 +213,40 @@ export const DEMO_SEED: KoraSnapshot = {
   ],
   history: [
     {
+      id: 'hist_demo_0',
+      startedAt: now - 11 * dayMs,
+      completedAt: now - 11 * dayMs + 45 * 60_000,
+      dateLabel: 'Vor 11 Tagen • 17:50',
+      gym: 'Studio North',
+      planName: 'Full-Body Foundation',
+      durationMinutes: 45,
+      totalVolumeKg: 9600,
+      totalSets: 16,
+      summary: [
+        { exerciseId: 'demo_leg_press', name: 'Leg Press (Machine)', category: 'Beine', sets: 3, maxWeight: 95, bestSetReps: 10, estimated1RM: 126.7, volumeKg: 2700 },
+        { exerciseId: 'demo_lat_pulldown', name: 'Vertical Traction / Latzug', category: 'Rücken', sets: 3, maxWeight: 55, bestSetReps: 10, estimated1RM: 73.3, volumeKg: 1550 },
+        { exerciseId: 'demo_chest_press', name: 'Chest Press', category: 'Brust', sets: 3, maxWeight: 42.5, bestSetReps: 10, estimated1RM: 56.7, volumeKg: 1210 }
+      ]
+    },
+    {
       id: 'hist_demo_1',
+      startedAt: now - 8 * dayMs,
+      completedAt: now - 8 * dayMs + 47 * 60_000,
+      dateLabel: 'Vor 8 Tagen • 18:10',
+      gym: 'Metro Gym',
+      planName: 'Full-Body Foundation',
+      durationMinutes: 47,
+      totalVolumeKg: 10450,
+      totalSets: 18,
+      summary: [
+        { exerciseId: 'demo_leg_press', name: 'Leg Press (Machine)', category: 'Beine', sets: 3, maxWeight: 102.5, bestSetReps: 10, estimated1RM: 136.7, volumeKg: 2900 },
+        { exerciseId: 'demo_lat_pulldown', name: 'Vertical Traction / Latzug', category: 'Rücken', sets: 3, maxWeight: 60, bestSetReps: 10, estimated1RM: 80, volumeKg: 1650 },
+        { exerciseId: 'demo_chest_press', name: 'Chest Press', category: 'Brust', sets: 3, maxWeight: 45, bestSetReps: 10, estimated1RM: 60, volumeKg: 1280 },
+        { exerciseId: 'demo_seated_row', name: 'Seated Low Row', category: 'Rücken', sets: 3, maxWeight: 50, bestSetReps: 10, estimated1RM: 66.7, volumeKg: 1450 }
+      ]
+    },
+    {
+      id: 'hist_demo_2',
       startedAt: now - 4 * dayMs,
       completedAt: now - 4 * dayMs + 48 * 60_000,
       dateLabel: 'Vor 4 Tagen • 18:15',
@@ -186,13 +256,14 @@ export const DEMO_SEED: KoraSnapshot = {
       totalVolumeKg: 11450,
       totalSets: 18,
       summary: [
-        { exerciseId: 'demo_leg_press', name: 'Leg Press (Machine)', category: 'Beine', sets: 3, maxWeight: 110, volumeKg: 3050 },
-        { exerciseId: 'demo_lat_pulldown', name: 'Vertical Traction / Latzug', category: 'Rücken', sets: 3, maxWeight: 65, volumeKg: 1720 },
-        { exerciseId: 'demo_chest_press', name: 'Chest Press', category: 'Brust', sets: 3, maxWeight: 50, volumeKg: 1350 }
+        { exerciseId: 'demo_leg_press', name: 'Leg Press (Machine)', category: 'Beine', sets: 3, maxWeight: 110, bestSetReps: 10, estimated1RM: 146.7, volumeKg: 3050, isNewPR: true },
+        { exerciseId: 'demo_lat_pulldown', name: 'Vertical Traction / Latzug', category: 'Rücken', sets: 3, maxWeight: 65, bestSetReps: 10, estimated1RM: 86.7, volumeKg: 1720 },
+        { exerciseId: 'demo_chest_press', name: 'Chest Press', category: 'Brust', sets: 3, maxWeight: 50, bestSetReps: 10, estimated1RM: 66.7, volumeKg: 1350 },
+        { exerciseId: 'demo_seated_row', name: 'Seated Low Row', category: 'Rücken', sets: 3, maxWeight: 55, bestSetReps: 10, estimated1RM: 73.3, volumeKg: 1580 }
       ]
     },
     {
-      id: 'hist_demo_2',
+      id: 'hist_demo_3',
       startedAt: now - 2 * dayMs,
       completedAt: now - 2 * dayMs + 44 * 60_000,
       dateLabel: 'Vor 2 Tagen • 17:40',
@@ -202,9 +273,10 @@ export const DEMO_SEED: KoraSnapshot = {
       totalVolumeKg: 9820,
       totalSets: 15,
       summary: [
-        { exerciseId: 'demo_lat_pulldown', name: 'Vertical Traction / Latzug', category: 'Rücken', sets: 3, maxWeight: 67.5, volumeKg: 1840 },
-        { exerciseId: 'demo_chest_press', name: 'Chest Press', category: 'Brust', sets: 3, maxWeight: 52.5, volumeKg: 1410 },
-        { exerciseId: 'demo_shoulder_press', name: 'Shoulder Press', category: 'Schultern', sets: 3, maxWeight: 35, volumeKg: 980 }
+        { exerciseId: 'demo_lat_pulldown', name: 'Vertical Traction / Latzug', category: 'Rücken', sets: 3, maxWeight: 67.5, bestSetReps: 10, estimated1RM: 90, volumeKg: 1840, isNewPR: true },
+        { exerciseId: 'demo_chest_press', name: 'Chest Press', category: 'Brust', sets: 3, maxWeight: 52.5, bestSetReps: 10, estimated1RM: 70, volumeKg: 1410, isNewPR: true },
+        { exerciseId: 'demo_shoulder_press', name: 'Shoulder Press', category: 'Schultern', sets: 3, maxWeight: 35, bestSetReps: 10, estimated1RM: 46.7, volumeKg: 980 },
+        { exerciseId: 'demo_triceps_cable', name: 'Triceps Pushdown (Cable)', category: 'Arme', sets: 2, maxWeight: 30, bestSetReps: 12, estimated1RM: 42, volumeKg: 660 }
       ]
     }
   ],
@@ -231,15 +303,7 @@ export const DEMO_SEED: KoraSnapshot = {
     { dateKey: toDateKey(now - 1 * dayMs), sleepHours: 7.9, sleepScore: 88, hrvMs: 65, restingHrBpm: 54, steps: 8100, activeCalories: 410, readinessScore: 87, source: 'simulated_sync', syncedAt: now - 1 * dayMs },
     { dateKey: toDateKey(now), sleepHours: 7.6, sleepScore: 85, hrvMs: 63, restingHrBpm: 55, steps: 5420, activeCalories: 280, readinessScore: 84, source: 'simulated_sync', syncedAt: now }
   ],
-  coachMessages: [
-    {
-      id: 'coach_welcome_demo',
-      role: 'proactive',
-      triggerSource: 'cron:morning_readiness',
-      createdAt: now - 3600_000,
-      content: 'Guten Morgen! Deine Health-Connect-Readiness liegt heute bei 84/100 (7,6 h Schlaf, HRV 63 ms). Dein Full-Body-Plan ist bereit — starte sauber mit kontrolliertem Tempo.'
-    }
-  ],
+  coachMessages: [],
   cronSchedules: [
     {
       id: 'cron_morning',
@@ -276,8 +340,21 @@ export const DEMO_SEED: KoraSnapshot = {
   activeWorkout: {
     isWorkoutActive: false,
     activePlanId: 'plan_demo_fullbody',
+    sessionName: 'Full-Body Foundation',
+    sessionExerciseIds: [
+      'demo_leg_press',
+      'demo_lat_pulldown',
+      'demo_chest_press',
+      'demo_seated_row',
+      'demo_shoulder_press',
+      'demo_leg_curl',
+      'demo_triceps_cable'
+    ],
+    removedInSessionIds: [],
     gym: 'Studio North',
     startedAt: null,
+    lastActivityAt: null,
+    finishReminderNotifiedAt: null,
     focusedExerciseId: null,
     restTimerTargetEndTime: null,
     restTimerTotalSeconds: 90,
@@ -287,7 +364,7 @@ export const DEMO_SEED: KoraSnapshot = {
   settings: {
     theme: 'dark',
     accentColor: '#fa2d48',
-    logoVariant: 'orbital',
+    logoVariant: 'orbit',
     userName: 'Athlete',
     gyms: ['Studio North', 'Metro Gym', 'Home Gym'],
     defaultRestSeconds: 90,
@@ -295,6 +372,8 @@ export const DEMO_SEED: KoraSnapshot = {
     geminiModel: 'gemini-3.8-flash',
     healthConnectConnected: true,
     notificationsEnabled: true,
+    workoutFinishReminderMinutes: 30,
     activeSeedSource: 'demo'
-  }
+  },
+  roadmap: DEFAULT_ROADMAP_ITEMS
 };
