@@ -11,11 +11,16 @@ import {
 import {
   cloneSnapshot,
   CURRENT_SCHEMA_VERSION,
+  deduplicateExercisesKeepingHighest,
   exportSnapshotToJson,
   mergeActiveWorkoutRecovery,
   migrateSnapshot,
   parseImportedSnapshot
 } from '../services/storage';
+import {
+  parseNumericInputDraft,
+  sanitizeNumericDraft
+} from '../services/numericInput';
 import {
   buildBackupFilename,
   formatRoadmapForClipboard
@@ -553,5 +558,104 @@ describe('Backup Export & Dynamic Roadmap', () => {
     expect(backupPluginJava).toContain('ACTION_SEND');
     expect(backupPluginJava).toContain('FileProvider.getUriForFile');
     expect(mainActivityJava).toContain('registerPlugin(KoraBackupPlugin.class);');
+  });
+});
+
+describe('3.50 Fixes: Direct Numeric Input, Deduplication (Highest Weight), & Catalog Contradictions', () => {
+  it('sanitizes and parses weight/reps input without leading zeros and supports German comma decimals', () => {
+    expect(sanitizeNumericDraft('065', true)).toBe('65');
+    expect(sanitizeNumericDraft('00', true)).toBe('0');
+    expect(sanitizeNumericDraft('065,5', true)).toBe('65,5');
+    expect(sanitizeNumericDraft('0,5', true)).toBe('0,5');
+    expect(sanitizeNumericDraft('', true)).toBe('');
+    expect(sanitizeNumericDraft('012', false)).toBe('12');
+
+    expect(
+      parseNumericInputDraft('65,5', { allowDecimal: true, min: 0, fallback: 50 })
+    ).toBe(65.5);
+    expect(
+      parseNumericInputDraft('0', { allowDecimal: true, min: 0, fallback: 50 })
+    ).toBe(0);
+    expect(
+      parseNumericInputDraft('', { allowDecimal: true, min: 0, fallback: 50 })
+    ).toBe(50);
+    expect(
+      parseNumericInputDraft('0', { allowDecimal: false, min: 1, fallback: 10 })
+    ).toBe(1);
+  });
+
+  it('deduplicates identical exercises on migration while keeping the highest topWeight, set weights, notes, and history', () => {
+    const snap = cloneSnapshot(DEMO_SEED);
+    const primary = snap.exercises[0];
+    const duplicate = JSON.parse(JSON.stringify(primary)) as typeof primary;
+    duplicate.id = 'dup_leg_press_studio_b';
+    duplicate.name = `  ${primary.name.toLowerCase()}  `;
+    duplicate.topWeight = 210;
+    duplicate.sets = [
+      { id: 'dup_s1', weight: 160, reps: 10, done: false },
+      { id: 'dup_s2', weight: 100, reps: 10, done: false },
+      { id: 'dup_s3', weight: 175, reps: 8, done: true },
+      { id: 'dup_s4', weight: 180, reps: 6, done: false }
+    ];
+    duplicate.gymSettings = { GigaGym: 'Sitz 3' };
+
+    primary.topWeight = 150;
+    primary.sets[0].weight = 120;
+    primary.sets[1].weight = 135;
+    primary.sets[2].weight = 140;
+
+    snap.exercises.push(duplicate);
+    snap.activeWorkout.sessionExerciseIds = [primary.id, duplicate.id];
+    snap.plans[0].exerciseIds = [primary.id, duplicate.id];
+    snap.history[0].summary.push({
+      exerciseId: duplicate.id,
+      name: duplicate.name,
+      category: duplicate.category,
+      sets: 2,
+      maxWeight: 195,
+      volumeKg: 2100,
+      isNewPR: true
+    });
+
+    const migrated = migrateSnapshot(snap);
+    const matches = migrated.exercises.filter(
+      (e) => e.name.toLowerCase().trim() === primary.name.toLowerCase().trim()
+    );
+    expect(matches).toHaveLength(1);
+    const merged = matches[0];
+    expect(merged.topWeight).toBe(210);
+    expect(merged.sets.map((s) => s.weight)).toEqual([160, 135, 175, 180]);
+    expect(merged.sets[2].done).toBe(true);
+    expect(merged.gymSettings.GigaGym).toBe('Sitz 3');
+    expect(migrated.activeWorkout.sessionExerciseIds).toEqual([primary.id]);
+    expect(migrated.plans[0].exerciseIds).toEqual([primary.id]);
+    expect(migrated.history[0].summary.filter((s) => s.exerciseId === primary.id)).toHaveLength(1);
+  });
+
+  it('prevents conflicting equipment false-matches in findMatchingExerciseForCatalogItem', () => {
+    const smithEx = createExerciseFromCatalogItem(
+      EXERCISE_CATALOG.find((c) => c.id === 'cat_smith_squat')!,
+      'Studio'
+    );
+    const barbellSquat = EXERCISE_CATALOG.find((c) => c.id === 'cat_barbell_squat')!;
+    expect(
+      findMatchingExerciseForCatalogItem(barbellSquat.id, barbellSquat.name, [smithEx])
+    ).toBeUndefined();
+
+    const ropeEx = createExerciseFromCatalogItem(
+      EXERCISE_CATALOG.find((c) => c.id === 'cat_triceps_rope')!,
+      'Studio'
+    );
+    const barItem = EXERCISE_CATALOG.find((c) => c.id === 'cat_triceps_bar')!;
+    expect(
+      findMatchingExerciseForCatalogItem(barItem.id, barItem.name, [ropeEx])
+    ).toBeUndefined();
+  });
+
+  it('keeps deduplicateExercisesKeepingHighest exported cleanly as a no-op when exercises are already unique', () => {
+    const snap = cloneSnapshot(DEMO_SEED);
+    const beforeCount = snap.exercises.length;
+    const out = deduplicateExercisesKeepingHighest(snap);
+    expect(out.exercises).toHaveLength(beforeCount);
   });
 });

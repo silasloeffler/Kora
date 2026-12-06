@@ -20,7 +20,9 @@ import {
 } from 'lucide-react';
 import { ActiveWorkoutState, Exercise } from '../types/kora';
 import { ExerciseIllustration } from '../components/ExerciseIllustration';
+import { SwipeableExerciseCard } from '../components/SwipeableExerciseCard';
 import { PageHeader } from '../components/ui';
+import { parseNumericInputDraft, sanitizeNumericDraft } from '../services/numericInput';
 
 interface TrainViewProps {
   exercises: Exercise[];
@@ -75,8 +77,18 @@ export const TrainView: React.FC<TrainViewProps> = ({
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
+  const [activeEdit, setActiveEdit] = useState<{
+    exId: string;
+    setId: string;
+    field: 'weight' | 'reps';
+    draft: string;
+    fallback: number;
+  } | null>(null);
   const cardRefs = useRef<Record<string, HTMLElement | null>>({});
+  const activeInputRef = useRef<HTMLInputElement | null>(null);
   const prevAllDoneRef = useRef<Record<string, boolean>>({});
+  const hasInitialCenteredRef = useRef(false);
+  const manualFocusIdRef = useRef<string | null>(null);
 
   const rawSessionIds = Array.isArray(activeWorkout.sessionExerciseIds)
     ? activeWorkout.sessionExerciseIds
@@ -116,20 +128,64 @@ export const TrainView: React.FC<TrainViewProps> = ({
     }
   }, [exercises]);
 
-  // Seamless recovery scroll to last focused exercise
+  // Only center focused exercise during an active session when resuming mid-workout
+  // or advancing externally (never lock scroll away from top on idle tab entry).
   useEffect(() => {
     const focusId = activeWorkout.focusedExerciseId;
-    if (!focusId) return;
+    if (!activeWorkout.isWorkoutActive || !focusId) {
+      hasInitialCenteredRef.current = true;
+      return;
+    }
+
+    const focusIndex = rawSessionIds.indexOf(focusId);
+    if (!hasInitialCenteredRef.current) {
+      hasInitialCenteredRef.current = true;
+      if (focusIndex <= 0) return;
+    } else if (manualFocusIdRef.current === focusId) {
+      manualFocusIdRef.current = null;
+      return;
+    }
+
     const el = cardRefs.current[focusId];
     if (el) {
-      setTimeout(() => {
+      const timer = window.setTimeout(() => {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 120);
+      return () => window.clearTimeout(timer);
     }
-  }, [activeWorkout.focusedExerciseId]);
+  }, [activeWorkout.isWorkoutActive, activeWorkout.focusedExerciseId]);
 
   const toggleExpanded = (exId: string) => {
     setExpandedIds((prev) => ({ ...prev, [exId]: !prev[exId] }));
+  };
+
+  const commitActiveEdit = (
+    shouldBlur: boolean,
+    expectedTarget?: { exId: string; setId: string; field: 'weight' | 'reps' }
+  ) => {
+    if (!activeEdit) return;
+    if (
+      expectedTarget &&
+      (activeEdit.exId !== expectedTarget.exId ||
+        activeEdit.setId !== expectedTarget.setId ||
+        activeEdit.field !== expectedTarget.field)
+    ) {
+      return;
+    }
+
+    const nextVal = parseNumericInputDraft(activeEdit.draft, {
+      allowDecimal: activeEdit.field === 'weight',
+      min: activeEdit.field === 'weight' ? 0 : 1,
+      fallback: activeEdit.fallback
+    });
+    const { exId, setId, field } = activeEdit;
+    onUpdateSet(exId, setId, field, nextVal);
+    setActiveEdit((prev) =>
+      prev && prev.exId === exId && prev.setId === setId && prev.field === field ? null : prev
+    );
+    if (shouldBlur) {
+      activeInputRef.current?.blur();
+    }
   };
 
   const moveExercise = (index: number, delta: -1 | 1) => {
@@ -144,7 +200,11 @@ export const TrainView: React.FC<TrainViewProps> = ({
   return (
     <div className="space-y-3.5">
       <PageHeader
-        eyebrow={`${activeWorkout.gym} • ${completedSetsCount}/${totalSetsCount} Sätze`}
+        eyebrow={
+          activeWorkout.isWorkoutActive
+            ? `Aktive Session • ${completedSetsCount}/${totalSetsCount} Sätze`
+            : `${completedSetsCount}/${totalSetsCount} Sätze`
+        }
         title="Training"
         action={
           <div className="flex items-center gap-1.5">
@@ -273,119 +333,137 @@ export const TrainView: React.FC<TrainViewProps> = ({
           const allDone = isExerciseAllDone(ex);
           const isCompletedCollapsed = allDone && isCollapsed;
           const gymNote =
-            ex.gymSettings[activeWorkout.gym] || Object.values(ex.gymSettings)[0] || '';
+            Object.values(ex.gymSettings).find((v) => v && v.trim()) || '';
 
           return (
-            <div
+            <SwipeableExerciseCard
               key={ex.id}
-              ref={(el) => {
-                cardRefs.current[ex.id] = el;
-              }}
-              onClick={() => {
-                if (isCollapsed) {
-                  onFocusExercise(ex.id);
-                  toggleExpanded(ex.id);
-                }
-              }}
-              className={`liquid-glass rounded-[22px] transition-all ${
-                isCompletedCollapsed
-                  ? 'opacity-45 border-transparent py-2 px-3'
-                  : isCollapsed
-                    ? 'py-2.5 px-3 space-y-2'
-                    : 'p-3 sm:p-3.5 space-y-2.5'
-              } ${isCollapsed ? 'cursor-pointer' : ''} ${
-                isFocused && !allDone ? 'kora-focus-ring' : ''
-              }`}
+              enabled={isCollapsed}
+              onRemove={() => onRemoveExerciseFromSession(ex.id)}
             >
-              {/* Header Row */}
               <div
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onFocusExercise(ex.id);
-                  toggleExpanded(ex.id);
+                ref={(el) => {
+                  cardRefs.current[ex.id] = el;
                 }}
-                className="flex items-center justify-between gap-2 cursor-pointer"
+                onClick={() => {
+                  if (isCollapsed) {
+                    manualFocusIdRef.current = ex.id;
+                    onFocusExercise(ex.id);
+                    toggleExpanded(ex.id);
+                  }
+                }}
+                className={`liquid-glass rounded-[22px] transition-all ${
+                  isCompletedCollapsed
+                    ? 'opacity-45 border-transparent py-2 px-3'
+                    : isCollapsed
+                      ? 'py-2.5 px-3 space-y-2'
+                      : 'p-3 sm:p-3.5 space-y-2.5'
+                } ${isCollapsed ? 'cursor-pointer' : ''} ${
+                  isFocused && !allDone ? 'kora-focus-ring' : ''
+                }`}
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div
-                    className={
-                      isCompletedCollapsed
-                        ? 'w-9 h-8 rounded-lg liquid-pill flex items-center justify-center shrink-0 p-1 opacity-40 grayscale'
-                        : 'w-11 h-10 rounded-xl liquid-pill flex items-center justify-center shrink-0 p-1'
-                    }
-                  >
-                    <ExerciseIllustration pattern={ex.pattern} className="w-full h-full" />
-                  </div>
-
-                  <div className="min-w-0">
-                    <h3
+                {/* Header Row */}
+                <div
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    manualFocusIdRef.current = ex.id;
+                    onFocusExercise(ex.id);
+                    toggleExpanded(ex.id);
+                  }}
+                  className="flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
                       className={
                         isCompletedCollapsed
-                          ? 'text-[13.5px] font-semibold leading-tight tracking-tight line-through decoration-current/40 kora-muted'
-                          : 'text-[14px] sm:text-[14.5px] font-semibold leading-tight tracking-tight'
+                          ? 'w-9 h-8 rounded-lg liquid-pill flex items-center justify-center shrink-0 p-1 opacity-40 grayscale'
+                          : 'w-11 h-10 rounded-xl liquid-pill flex items-center justify-center shrink-0 p-1'
                       }
                     >
-                      {ex.name}
-                    </h3>
-                    {isCompletedCollapsed ? (
-                      <p className="text-[11.5px] kora-muted mt-0.5 tabular-nums">
-                        ✓ Erledigt • {doneCount}/{ex.sets.length} Sätze
-                      </p>
-                    ) : (
-                      <>
+                      <ExerciseIllustration pattern={ex.pattern} className="w-full h-full" />
+                    </div>
+
+                    <div className="min-w-0">
+                      <h3
+                        className={
+                          isCompletedCollapsed
+                            ? 'text-[13.5px] font-semibold leading-tight tracking-tight line-through decoration-current/40 kora-muted'
+                            : 'text-[14px] sm:text-[14.5px] font-semibold leading-tight tracking-tight'
+                        }
+                      >
+                        {ex.name}
+                      </h3>
+                      {isCompletedCollapsed ? (
                         <p className="text-[11.5px] kora-muted mt-0.5 tabular-nums">
-                          {ex.category} • {doneCount}/{ex.sets.length} Sätze
+                          ✓ Erledigt • {doneCount}/{ex.sets.length} Sätze
                         </p>
-                        {(ex.targetWeight !== undefined ||
-                          (ex.topWeight !== undefined && ex.topWeight !== null)) && (
-                          <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                            {ex.targetWeight !== undefined && (
-                              <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-full liquid-pill tabular-nums whitespace-nowrap">
-                                Ziel {ex.targetWeight} kg
-                              </span>
-                            )}
-                            {ex.topWeight !== undefined && ex.topWeight !== null && (
-                              <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-full kora-muted liquid-pill tabular-nums whitespace-nowrap">
-                                Peak {ex.topWeight} kg
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </>
-                    )}
+                      ) : (
+                        <>
+                          <p className="text-[11.5px] kora-muted mt-0.5 tabular-nums">
+                            {ex.category} • {doneCount}/{ex.sets.length} Sätze
+                          </p>
+                          {(ex.targetWeight !== undefined ||
+                            (ex.topWeight !== undefined && ex.topWeight !== null)) && (
+                            <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                              {ex.targetWeight !== undefined && (
+                                <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-full liquid-pill tabular-nums whitespace-nowrap">
+                                  Ziel {ex.targetWeight} kg
+                                </span>
+                              )}
+                              {ex.topWeight !== undefined && ex.topWeight !== null && (
+                                <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-full kora-muted liquid-pill tabular-nums whitespace-nowrap">
+                                  Peak {ex.topWeight} kg
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenExerciseHistory(ex.id);
+                      }}
+                      aria-label={`Verlauf & PRs für ${ex.name}`}
+                      title="Verlauf & PRs"
+                      className="liquid-pill w-9 h-9 rounded-full flex items-center justify-center kora-muted hover:text-accent cursor-pointer active:scale-95 transition-transform"
+                    >
+                      <TrendingUp className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemoveExerciseFromSession(ex.id);
+                      }}
+                      aria-label={`${ex.name} aus Session entfernen`}
+                      title="Aus Session entfernen"
+                      className="liquid-pill w-9 h-9 rounded-full flex items-center justify-center kora-muted hover:text-accent cursor-pointer active:scale-95 transition-transform"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleExpanded(ex.id);
+                      }}
+                      aria-label={isCollapsed ? 'Sätze einblenden' : 'Sätze einklappen'}
+                      className="liquid-pill w-9 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+                    >
+                      {isCollapsed ? (
+                        <ChevronDown className="w-4 h-4" />
+                      ) : (
+                        <ChevronUp className="w-4 h-4" />
+                      )}
+                    </button>
                   </div>
                 </div>
-
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenExerciseHistory(ex.id);
-                    }}
-                    aria-label={`Verlauf & PRs für ${ex.name}`}
-                    title="Verlauf & PRs"
-                    className="liquid-pill w-9 h-9 rounded-full flex items-center justify-center kora-muted hover:text-accent cursor-pointer active:scale-95 transition-transform"
-                  >
-                    <TrendingUp className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleExpanded(ex.id);
-                    }}
-                    aria-label={isCollapsed ? 'Sätze einblenden' : 'Sätze einklappen'}
-                    className="liquid-pill w-9 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
-                  >
-                    {isCollapsed ? (
-                      <ChevronDown className="w-4 h-4" />
-                    ) : (
-                      <ChevronUp className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-              </div>
 
               {/* Exercise progress bar ONLY once started (doneCount > 0) */}
               {isCollapsed && !allDone && doneCount > 0 && (
@@ -411,14 +489,14 @@ export const TrainView: React.FC<TrainViewProps> = ({
                           type="text"
                           value={noteDraft}
                           onChange={(e) => setNoteDraft(e.target.value)}
-                          placeholder={`Sitzeinstellung / Notiz für ${activeWorkout.gym}...`}
+                          placeholder="Sitzeinstellung / Gerätenotiz..."
                           className="flex-1 bg-transparent focus:outline-none text-[13px] min-h-[42px]"
                           autoFocus
                         />
                         <button
                           type="button"
                           onClick={() => {
-                            onUpdatePinNote(ex.id, activeWorkout.gym, noteDraft);
+                            onUpdatePinNote(ex.id, 'default', noteDraft);
                             setEditingNoteId(null);
                           }}
                           className="btn-accent min-h-[42px] px-3.5 rounded-full font-semibold text-xs cursor-pointer"
@@ -431,14 +509,14 @@ export const TrainView: React.FC<TrainViewProps> = ({
                         <span className="truncate kora-muted flex items-center gap-1.5">
                           <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
                           <span className="truncate">
-                            {gymNote || `Optional: Sitz- & Gerätenotiz (${activeWorkout.gym})`}
+                            {gymNote || 'Optional: Sitz- & Gerätenotiz'}
                           </span>
                         </span>
                         <button
                           type="button"
                           onClick={() => {
                             setEditingNoteId(ex.id);
-                            setNoteDraft(ex.gymSettings[activeWorkout.gym] || '');
+                            setNoteDraft(gymNote);
                           }}
                           className="font-semibold flex items-center gap-1 shrink-0 cursor-pointer hover:text-accent transition min-h-[42px] px-2"
                         >
@@ -451,109 +529,237 @@ export const TrainView: React.FC<TrainViewProps> = ({
 
                   {/* Ergonomic Set Rows */}
                   <div className="rounded-2xl overflow-hidden divide-y kora-hairline-divider liquid-pill">
-                    {ex.sets.map((st, idx) => (
-                      <div
-                        key={st.id}
-                        className={`px-2 min-[390px]:px-2.5 py-2.5 flex items-center justify-between gap-1 transition ${
-                          st.done ? 'opacity-50 bg-black/[0.05] dark:bg-white/[0.03]' : ''
-                        }`}
-                      >
-                        <div className="flex flex-col items-center justify-center w-5 shrink-0 gap-1">
-                          <span className="text-[13px] font-semibold kora-muted tabular-nums">
-                            {idx + 1}
-                          </span>
-                          {ex.sets.length > 1 && (
+                    {ex.sets.map((st, idx) => {
+                      const isEditingWeight =
+                        activeEdit?.exId === ex.id &&
+                        activeEdit.setId === st.id &&
+                        activeEdit.field === 'weight';
+                      const isEditingReps =
+                        activeEdit?.exId === ex.id &&
+                        activeEdit.setId === st.id &&
+                        activeEdit.field === 'reps';
+                      const isEditingThisRow = isEditingWeight || isEditingReps;
+
+                      return (
+                        <div key={st.id}>
+                          <div
+                            className={`px-2 min-[390px]:px-2.5 py-2.5 flex items-center justify-between gap-1 transition ${
+                              st.done ? 'opacity-50 bg-black/[0.05] dark:bg-white/[0.03]' : ''
+                            }`}
+                          >
+                            <div className="flex flex-col items-center justify-center w-5 shrink-0 gap-1">
+                              <span className="text-[13px] font-semibold kora-muted tabular-nums">
+                                {idx + 1}
+                              </span>
+                              {ex.sets.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteSet(ex.id, st.id)}
+                                  aria-label="Satz löschen"
+                                  className="kora-muted opacity-45 hover:opacity-100 hover:text-accent cursor-pointer p-0.5"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+
+                            {/* Weight Stepper */}
+                            <div className="flex items-center gap-0.5 justify-center">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateSet(ex.id, st.id, 'weight', Math.max(0, st.weight - 2.5))
+                                }
+                                aria-label="Gewicht verringern"
+                                className="liquid-pill w-9 h-[42px] min-[400px]:w-10 min-[400px]:h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
+                              >
+                                <Minus className="w-4 h-4" />
+                              </button>
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  commitActiveEdit(true);
+                                }}
+                                className="flex flex-col items-center w-11 min-[400px]:w-12"
+                              >
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  enterKeyHint="done"
+                                  autoComplete="off"
+                                  aria-label={`Satz ${idx + 1} Gewicht in kg`}
+                                  value={isEditingWeight ? activeEdit.draft : String(st.weight)}
+                                  onFocus={(e) => {
+                                    const el = e.currentTarget;
+                                    const initial = st.weight === 0 ? '' : String(st.weight);
+                                    setActiveEdit({
+                                      exId: ex.id,
+                                      setId: st.id,
+                                      field: 'weight',
+                                      draft: initial,
+                                      fallback: st.weight
+                                    });
+                                    activeInputRef.current = el;
+                                    window.requestAnimationFrame(() => el.select());
+                                  }}
+                                  onChange={(e) => {
+                                    const clean = sanitizeNumericDraft(e.target.value, true);
+                                    setActiveEdit({
+                                      exId: ex.id,
+                                      setId: st.id,
+                                      field: 'weight',
+                                      draft: clean,
+                                      fallback: st.weight
+                                    });
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      commitActiveEdit(true);
+                                    } else if (e.key === 'Escape') {
+                                      e.preventDefault();
+                                      setActiveEdit(null);
+                                      e.currentTarget.blur();
+                                    }
+                                  }}
+                                  onBlur={() =>
+                                    commitActiveEdit(false, {
+                                      exId: ex.id,
+                                      setId: st.id,
+                                      field: 'weight'
+                                    })
+                                  }
+                                  className="w-11 min-[400px]:w-12 text-center bg-transparent font-mono text-[14.5px] font-bold tabular-nums focus:outline-none leading-tight rounded-md focus:bg-black/[0.06] dark:focus:bg-white/[0.08]"
+                                />
+                                <span className="text-[10px] kora-muted leading-none">kg</span>
+                              </form>
+                              <button
+                                type="button"
+                                onClick={() => onUpdateSet(ex.id, st.id, 'weight', st.weight + 2.5)}
+                                aria-label="Gewicht erhöhen"
+                                className="liquid-pill w-9 h-[42px] min-[400px]:w-10 min-[400px]:h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
+                              >
+                                <Plus className="w-4 h-4" />
+                              </button>
+                            </div>
+
+                            {/* Reps Stepper */}
+                            <div className="flex items-center gap-0.5 justify-center">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateSet(ex.id, st.id, 'reps', Math.max(1, st.reps - 1))
+                                }
+                                aria-label="Wiederholungen verringern"
+                                className="liquid-pill w-9 h-[42px] min-[400px]:w-10 min-[400px]:h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
+                              >
+                                <Minus className="w-4 h-4" />
+                              </button>
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  commitActiveEdit(true);
+                                }}
+                                className="flex flex-col items-center w-8 min-[400px]:w-9"
+                              >
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  enterKeyHint="done"
+                                  autoComplete="off"
+                                  aria-label={`Satz ${idx + 1} Wiederholungen`}
+                                  value={isEditingReps ? activeEdit.draft : String(st.reps)}
+                                  onFocus={(e) => {
+                                    const el = e.currentTarget;
+                                    const initial = st.reps === 0 ? '' : String(st.reps);
+                                    setActiveEdit({
+                                      exId: ex.id,
+                                      setId: st.id,
+                                      field: 'reps',
+                                      draft: initial,
+                                      fallback: st.reps
+                                    });
+                                    activeInputRef.current = el;
+                                    window.requestAnimationFrame(() => el.select());
+                                  }}
+                                  onChange={(e) => {
+                                    const clean = sanitizeNumericDraft(e.target.value, false);
+                                    setActiveEdit({
+                                      exId: ex.id,
+                                      setId: st.id,
+                                      field: 'reps',
+                                      draft: clean,
+                                      fallback: st.reps
+                                    });
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      commitActiveEdit(true);
+                                    } else if (e.key === 'Escape') {
+                                      e.preventDefault();
+                                      setActiveEdit(null);
+                                      e.currentTarget.blur();
+                                    }
+                                  }}
+                                  onBlur={() =>
+                                    commitActiveEdit(false, {
+                                      exId: ex.id,
+                                      setId: st.id,
+                                      field: 'reps'
+                                    })
+                                  }
+                                  className="w-8 min-[400px]:w-9 text-center bg-transparent font-mono text-[14.5px] font-bold tabular-nums focus:outline-none leading-tight rounded-md focus:bg-black/[0.06] dark:focus:bg-white/[0.08]"
+                                />
+                                <span className="text-[10px] kora-muted leading-none">Wdh</span>
+                              </form>
+                              <button
+                                type="button"
+                                onClick={() => onUpdateSet(ex.id, st.id, 'reps', st.reps + 1)}
+                                aria-label="Wiederholungen erhöhen"
+                                className="liquid-pill w-9 h-[42px] min-[400px]:w-10 min-[400px]:h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
+                              >
+                                <Plus className="w-4 h-4" />
+                              </button>
+                            </div>
+
+                            {/* Complete Set Check Button */}
                             <button
                               type="button"
-                              onClick={() => onDeleteSet(ex.id, st.id)}
-                              aria-label="Satz löschen"
-                              className="kora-muted opacity-45 hover:opacity-100 hover:text-accent cursor-pointer p-0.5"
+                              onClick={() => onToggleSetDone(ex.id, st.id)}
+                              aria-label={st.done ? 'Satz als offen markieren' : 'Satz abschließen'}
+                              className={`w-[42px] h-[42px] min-[400px]:w-11 min-[400px]:h-11 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 active:scale-90 ${
+                                st.done ? 'btn-accent' : 'liquid-pill kora-muted'
+                              }`}
                             >
-                              <Minus className="w-3 h-3" />
+                              <Check className="w-4 h-4" />
                             </button>
+                          </div>
+
+                          {isEditingThisRow && (
+                            <div className="px-3 py-1.5 flex items-center justify-between gap-2 bg-black/[0.04] dark:bg-white/[0.04]">
+                              <span className="text-[11px] kora-muted">
+                                {activeEdit.field === 'weight'
+                                  ? 'Gewicht eingeben (kg)'
+                                  : 'Wiederholungen eingeben'}
+                              </span>
+                              <button
+                                type="button"
+                                onPointerDown={(e) => {
+                                  e.preventDefault();
+                                  commitActiveEdit(true);
+                                }}
+                                onClick={() => commitActiveEdit(true)}
+                                className="btn-accent min-h-[34px] px-3.5 rounded-full text-xs font-semibold flex items-center gap-1 cursor-pointer active:scale-95 transition"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Fertig</span>
+                              </button>
+                            </div>
                           )}
                         </div>
-
-                        {/* Weight Stepper */}
-                        <div className="flex items-center gap-0.5 justify-center">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateSet(ex.id, st.id, 'weight', Math.max(0, st.weight - 2.5))
-                            }
-                            aria-label="Gewicht verringern"
-                            className="liquid-pill w-9 h-[42px] min-[400px]:w-10 min-[400px]:h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
-                          >
-                            <Minus className="w-4 h-4" />
-                          </button>
-                          <div className="flex flex-col items-center w-10 min-[400px]:w-11">
-                            <input
-                              type="number"
-                              step="0.5"
-                              value={st.weight}
-                              onChange={(e) =>
-                                onUpdateSet(ex.id, st.id, 'weight', Number(e.target.value) || 0)
-                              }
-                              className="w-10 min-[400px]:w-11 text-center bg-transparent font-mono text-[14.5px] font-bold tabular-nums focus:outline-none leading-tight [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            />
-                            <span className="text-[10px] kora-muted leading-none">kg</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => onUpdateSet(ex.id, st.id, 'weight', st.weight + 2.5)}
-                            aria-label="Gewicht erhöhen"
-                            className="liquid-pill w-9 h-[42px] min-[400px]:w-10 min-[400px]:h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        {/* Reps Stepper */}
-                        <div className="flex items-center gap-0.5 justify-center">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateSet(ex.id, st.id, 'reps', Math.max(1, st.reps - 1))
-                            }
-                            aria-label="Wiederholungen verringern"
-                            className="liquid-pill w-9 h-[42px] min-[400px]:w-10 min-[400px]:h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
-                          >
-                            <Minus className="w-4 h-4" />
-                          </button>
-                          <div className="flex flex-col items-center w-7 min-[400px]:w-8">
-                            <input
-                              type="number"
-                              value={st.reps}
-                              onChange={(e) =>
-                                onUpdateSet(ex.id, st.id, 'reps', Number(e.target.value) || 0)
-                              }
-                              className="w-7 min-[400px]:w-8 text-center bg-transparent font-mono text-[14.5px] font-bold tabular-nums focus:outline-none leading-tight [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            />
-                            <span className="text-[10px] kora-muted leading-none">Wdh</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => onUpdateSet(ex.id, st.id, 'reps', st.reps + 1)}
-                            aria-label="Wiederholungen erhöhen"
-                            className="liquid-pill w-9 h-[42px] min-[400px]:w-10 min-[400px]:h-11 rounded-full flex items-center justify-center active:scale-90 cursor-pointer transition-transform shrink-0"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        {/* Complete Set Check Button */}
-                        <button
-                          type="button"
-                          onClick={() => onToggleSetDone(ex.id, st.id)}
-                          aria-label={st.done ? 'Satz als offen markieren' : 'Satz abschließen'}
-                          className={`w-[42px] h-[42px] min-[400px]:w-11 min-[400px]:h-11 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 active:scale-90 ${
-                            st.done ? 'btn-accent' : 'liquid-pill kora-muted'
-                          }`}
-                        >
-                          <Check className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   {/* Card Footer Actions: Add Set, Rest Timer + Minimalist Up/Down & Remove */}
@@ -615,7 +821,8 @@ export const TrainView: React.FC<TrainViewProps> = ({
                   </div>
                 </>
               )}
-            </div>
+              </div>
+            </SwipeableExerciseCard>
           );
         })}
 

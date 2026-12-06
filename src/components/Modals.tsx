@@ -332,9 +332,31 @@ export const AddExerciseModal: React.FC<AddExerciseModalProps> = ({
       return parts.join(' • ');
     };
 
+    // Pass 1: Claim exact-name or ID-prefix matches first so one existing exercise
+    // never binds to two catalog rows when fuzzy tokens are evaluated next.
     const seenExistingIds = new Set<string>();
+    const pass1Matches = EXERCISE_CATALOG.map((item) => {
+      const normTarget = item.name.toLowerCase().trim();
+      const exact = allExercises.find(
+        (ex) => !seenExistingIds.has(ex.id) && ex.name.toLowerCase().trim() === normTarget
+      );
+      const byPrefix =
+        exact ??
+        allExercises.find(
+          (ex) =>
+            !seenExistingIds.has(ex.id) &&
+            (ex.id === item.id || ex.id.startsWith(`${item.id}_`))
+        );
+      if (byPrefix) seenExistingIds.add(byPrefix.id);
+      return byPrefix ?? null;
+    });
+
     const rows: CatalogDisplayRow[] = EXERCISE_CATALOG.map((item, idx) => {
-      const matched = findMatchingExerciseForCatalogItem(item.id, item.name, allExercises) ?? null;
+      const available = allExercises.filter((ex) => !seenExistingIds.has(ex.id));
+      const matched =
+        pass1Matches[idx] ??
+        findMatchingExerciseForCatalogItem(item.id, item.name, available) ??
+        null;
       if (matched) seenExistingIds.add(matched.id);
       const displayName = matched?.name ?? item.name;
       const sessionsCount = getSessionsCount(matched, displayName);
@@ -677,7 +699,7 @@ export const AddExerciseModal: React.FC<AddExerciseModalProps> = ({
 
               <div>
                 <label className="block kora-muted font-medium mb-1">
-                  Sitzeinstellung / Notiz ({activeGym})
+                  Sitzeinstellung / Gerätenotiz
                 </label>
                 <input
                   type="text"
@@ -774,7 +796,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onDeleteRoadmapItem,
   onCopyRoadmap
 }) => {
-  const [newGym, setNewGym] = useState('');
   const [apiKeyDraft, setApiKeyDraft] = useState(settings.geminiApiKey);
   const [savedKeyTick, setSavedKeyTick] = useState(false);
   const [showNewCron, setShowNewCron] = useState(false);
@@ -812,13 +833,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onCopyRoadmap();
     setCopiedRoadmap(true);
     window.setTimeout(() => setCopiedRoadmap(false), 1800);
-  };
-
-  const handleAddGym = () => {
-    const trimmed = newGym.trim();
-    if (!trimmed || settings.gyms.includes(trimmed)) return;
-    onUpdateSettings({ gyms: [...settings.gyms, trimmed] });
-    setNewGym('');
   };
 
   const handleSaveKey = () => {
@@ -1141,34 +1155,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <KoraLogo mono className="w-3.5 h-3.5" />
               )}
               <span>{savedKeyTick ? 'Gespeichert' : 'Save'}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Gyms */}
-        <div className="p-3.5 rounded-2xl liquid-pill space-y-2.5 text-xs">
-          <p className="font-semibold">Studios</p>
-          <div className="flex flex-wrap gap-1.5">
-            {settings.gyms.map((g) => (
-              <span key={g} className="liquid-pill px-2.5 py-1 rounded-full text-[11px]">
-                {g}
-              </span>
-            ))}
-          </div>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={newGym}
-              onChange={(e) => setNewGym(e.target.value)}
-              placeholder="Neues Studio hinzufügen..."
-              className="flex-1 liquid-pill rounded-full px-3.5 min-h-[44px] text-xs focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={handleAddGym}
-              className="kora-chip is-active min-h-[44px] px-4 rounded-full text-xs cursor-pointer active:scale-95 transition"
-            >
-              + Add
             </button>
           </div>
         </div>

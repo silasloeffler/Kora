@@ -91,7 +91,11 @@ export function App() {
   const [currentMotivation, setCurrentMotivation] = useState('');
   const [finishReminderDue, setFinishReminderDue] = useState(false);
 
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState(90);
   const [isSyncingHealth, setIsSyncingHealth] = useState(false);
   const [isSendingCoach, setIsSendingCoach] = useState(false);
@@ -110,6 +114,7 @@ export function App() {
   const lastMotivationRef = useRef<string>('');
   const finishWorkoutActionRef = useRef<() => void>(() => {});
   const drainedOnBootRef = useRef(false);
+  const toastTimerRef = useRef<number | null>(null);
 
   const scrollToTopSmooth = useCallback(() => {
     appSurfaceRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -118,12 +123,30 @@ export function App() {
     }
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-    window.setTimeout(() => {
-      setToastMsg((prev) => (prev === msg ? null : prev));
-    }, 2800);
-  }, []);
+  const showToast = useCallback(
+    (
+      message: string,
+      options?: {
+        actionLabel?: string;
+        onAction?: () => void;
+        durationMs?: number;
+      }
+    ) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToast({
+        message,
+        actionLabel: options?.actionLabel,
+        onAction: options?.onAction
+      });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, options?.durationMs ?? 2800);
+    },
+    []
+  );
 
   const nextMotivation = useCallback(
     (kind: MotivationKind, context?: { exerciseName?: string; weight?: number }) => {
@@ -803,6 +826,37 @@ export function App() {
     showToast('Session geleert');
   };
 
+  const handleRemoveExerciseFromSession = (exId: string) => {
+    const exName = snapshot.exercises.find((e) => e.id === exId)?.name ?? 'Übung';
+    const prevIndex = effectiveSessionIds.indexOf(exId);
+    commitSnapshot((draft) => {
+      const current = getEffectiveSessionExerciseIds(draft);
+      draft.activeWorkout.sessionExerciseIds = current.filter((id) => id !== exId);
+      const removed = draft.activeWorkout.removedInSessionIds ?? [];
+      if (!removed.includes(exId)) {
+        draft.activeWorkout.removedInSessionIds = [...removed, exId];
+      }
+    });
+    showToast(`${exName} entfernt`, {
+      actionLabel: 'Rückgängig',
+      durationMs: 4500,
+      onAction: () => {
+        commitSnapshot((draft) => {
+          const current = getEffectiveSessionExerciseIds(draft);
+          if (!current.includes(exId)) {
+            const next = [...current];
+            const insertAt = prevIndex >= 0 ? Math.min(prevIndex, next.length) : next.length;
+            next.splice(insertAt, 0, exId);
+            draft.activeWorkout.sessionExerciseIds = next;
+          }
+          draft.activeWorkout.removedInSessionIds = (
+            draft.activeWorkout.removedInSessionIds ?? []
+          ).filter((id) => id !== exId);
+        });
+      }
+    });
+  };
+
   const handleSyncHealth = async () => {
     setIsSyncingHealth(true);
     const res = await syncHealthConnectTelemetry(
@@ -1111,28 +1165,39 @@ export function App() {
       <ConfettiCelebration active={showConfetti} />
 
       {/* Toast Notification */}
-      {toastMsg && (
+      {toast && (
         <div
-          className="fixed left-1/2 -translate-x-1/2 z-50 liquid-glass-elevated rounded-full px-4 py-2 text-[13px] font-bold shadow-xl pointer-events-none max-w-[90%] text-center"
+          className={`fixed left-1/2 -translate-x-1/2 z-50 liquid-glass-elevated rounded-full pl-4 pr-3 py-2 text-[13px] font-bold shadow-xl max-w-[92%] flex items-center gap-2.5 ${
+            toast.onAction ? 'pointer-events-auto' : 'pointer-events-none pr-4 text-center'
+          }`}
           style={{ top: 'calc(var(--safe-top, 0px) + 4.5rem)' }}
         >
-          {toastMsg}
+          <span className="truncate">{toast.message}</span>
+          {toast.actionLabel && toast.onAction && (
+            <button
+              type="button"
+              onClick={() => {
+                const action = toast.onAction;
+                if (toastTimerRef.current !== null) {
+                  window.clearTimeout(toastTimerRef.current);
+                  toastTimerRef.current = null;
+                }
+                setToast(null);
+                action?.();
+              }}
+              className="btn-accent min-h-[28px] px-2.5 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer active:scale-95 transition"
+            >
+              {toast.actionLabel}
+            </button>
+          )}
         </div>
       )}
 
       {/* Floating Top Glass Header */}
       <TopGlassHeader
         userName={snapshot.settings.userName}
-        activeGym={snapshot.activeWorkout.gym}
-        gyms={snapshot.settings.gyms}
         logoVariant={snapshot.settings.logoVariant || 'orbit'}
         readinessScore={latestHealth?.readinessScore ?? 85}
-        onChangeGym={(gym) => {
-          commitSnapshot((draft) => {
-            draft.activeWorkout.gym = gym;
-          });
-          showToast(`Studio: ${gym}`);
-        }}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
@@ -1147,7 +1212,6 @@ export function App() {
         {activeTab === 'core' && (
           <CoreDashboardView
             userName={snapshot.settings.userName}
-            activeGym={snapshot.activeWorkout.gym}
             activeWorkout={snapshot.activeWorkout}
             plans={snapshot.plans}
             latestHealth={latestHealth}
@@ -1325,25 +1389,17 @@ export function App() {
                 ex.sets = ex.sets.filter((s) => s.id !== setId);
               })
             }
-            onUpdatePinNote={(exId, gym, note) => {
+            onUpdatePinNote={(exId, _gym, note) => {
               commitSnapshot((draft) => {
                 const ex = draft.exercises.find((e) => e.id === exId);
                 if (ex) {
-                  ex.gymSettings[gym] = note;
+                  const trimmed = note.trim();
+                  ex.gymSettings = trimmed ? { default: trimmed } : {};
                 }
               });
               showToast('Notiz gespeichert');
             }}
-            onRemoveExerciseFromSession={(exId) =>
-              commitSnapshot((draft) => {
-                const current = getEffectiveSessionExerciseIds(draft);
-                draft.activeWorkout.sessionExerciseIds = current.filter((id) => id !== exId);
-                const removed = draft.activeWorkout.removedInSessionIds ?? [];
-                if (!removed.includes(exId)) {
-                  draft.activeWorkout.removedInSessionIds = [...removed, exId];
-                }
-              })
-            }
+            onRemoveExerciseFromSession={handleRemoveExerciseFromSession}
             onReorderSessionExercises={(nextIds) =>
               commitSnapshot((draft) => {
                 draft.activeWorkout.sessionExerciseIds = nextIds;
@@ -1458,17 +1514,7 @@ export function App() {
           });
           showToast('Zur Session hinzugefügt');
         }}
-        onRemoveFromTarget={(exerciseId) => {
-          commitSnapshot((draft) => {
-            const current = getEffectiveSessionExerciseIds(draft);
-            draft.activeWorkout.sessionExerciseIds = current.filter((id) => id !== exerciseId);
-            const removed = draft.activeWorkout.removedInSessionIds ?? [];
-            if (!removed.includes(exerciseId)) {
-              draft.activeWorkout.removedInSessionIds = [...removed, exerciseId];
-            }
-          });
-          showToast('Aus Session entfernt');
-        }}
+        onRemoveFromTarget={handleRemoveExerciseFromSession}
         onSaveNewExercise={(newEx: Exercise) => {
           commitSnapshot((draft) => {
             draft.exercises.push(newEx);

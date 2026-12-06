@@ -1044,6 +1044,16 @@ const GENERIC_MATCH_TOKENS = new Set([
   'flachbank'
 ]);
 
+function hasEquipmentContradiction(targetLower: string, candidateLower: string): boolean {
+  const conflicts: Array<[RegExp, RegExp]> = [
+    [/\blanghantel\b/, /\b(?:multipresse|smith)\b/],
+    [/\b(?:multipresse|smith)\b/, /\blanghantel\b/],
+    [/\bseil\b/, /\bstange\b/],
+    [/\bstange\b/, /\bseil\b/]
+  ];
+  return conflicts.some(([a, b]) => a.test(targetLower) && b.test(candidateLower));
+}
+
 export function findMatchingExerciseForCatalogItem(
   catalogId: string,
   catalogName: string,
@@ -1075,6 +1085,7 @@ export function findMatchingExerciseForCatalogItem(
   for (const token of tokens) {
     const match = existingExercises.find((ex) => {
       const exLower = ex.name.toLowerCase();
+      if (hasEquipmentContradiction(normTarget, exLower)) return false;
       return exLower.includes(token);
     });
     if (match) return match;

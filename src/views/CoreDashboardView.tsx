@@ -25,7 +25,6 @@ import { PageHeader, RichText } from '../components/ui';
 
 interface CoreDashboardViewProps {
   userName: string;
-  activeGym: string;
   activeWorkout: ActiveWorkoutState;
   plans: WorkoutPlan[];
   latestHealth: HealthConnectDailyMetric | undefined;
@@ -43,7 +42,6 @@ interface CoreDashboardViewProps {
 
 export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
   userName,
-  activeGym,
   activeWorkout,
   plans,
   latestHealth,
@@ -68,7 +66,7 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
     <div className="space-y-5">
       {/* Apple Music Style Large Header Row */}
       <PageHeader
-        eyebrow={`${activeGym} • Core Overview`}
+        eyebrow="Core Overview"
         title={`Core, ${userName}`}
         action={
           <button

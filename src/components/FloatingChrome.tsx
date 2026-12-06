@@ -1,8 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import {
   Brain,
-  Check,
-  ChevronDown,
   CircleDot,
   Dumbbell,
   LineChart,
@@ -17,44 +15,20 @@ import { KoraLogo } from './KoraLogo';
 
 interface TopGlassHeaderProps {
   userName: string;
-  activeGym: string;
-  gyms: string[];
   logoVariant: LogoVariant;
   readinessScore: number;
-  onChangeGym: (gym: string) => void;
   onOpenSettings: () => void;
 }
 
 export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   userName,
-  activeGym,
-  gyms,
   logoVariant,
   readinessScore,
-  onChangeGym,
   onOpenSettings
 }) => {
-  const [gymMenuOpen, setGymMenuOpen] = useState(false);
-
-  useEffect(() => {
-    if (!gymMenuOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setGymMenuOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [gymMenuOpen]);
-
   return (
     <>
       <div className="kora-statusbar-scrim fixed top-0 left-0 right-0 z-20" aria-hidden="true" />
-      {gymMenuOpen && (
-        <div
-          className="fixed inset-0 z-40"
-          onClick={() => setGymMenuOpen(false)}
-          aria-hidden="true"
-        />
-      )}
       <header className="sticky top-0 z-40 mx-auto w-full max-w-xl px-4 pt-[calc(var(--safe-top,0px)+8px)] pb-1">
         <div className="w-full liquid-glass-elevated rounded-full px-2.5 py-1.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -72,66 +46,14 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <div className="relative">
-              <button
-                type="button"
-                aria-label="Aktives Fitnessstudio auswählen"
-                aria-haspopup="listbox"
-                aria-expanded={gymMenuOpen}
-                onClick={() => setGymMenuOpen((v) => !v)}
-                className="liquid-pill h-11 rounded-full pl-3.5 pr-3 flex items-center gap-1.5 max-w-[175px] cursor-pointer active:scale-95 transition-transform"
-              >
-                <span className="text-[13px] font-semibold truncate">{activeGym}</span>
-                <ChevronDown
-                  className={`w-4 h-4 kora-muted shrink-0 transition-transform duration-200 ${
-                    gymMenuOpen ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-
-              {gymMenuOpen && (
-                <div
-                  role="listbox"
-                  aria-label="Fitnessstudios"
-                  className="absolute right-0 top-[calc(100%+8px)] z-50 min-w-[210px] max-w-[260px] liquid-glass-elevated kora-sheet rounded-2xl p-1.5 shadow-2xl space-y-0.5"
-                >
-                  {gyms.map((g) => {
-                    const selected = g === activeGym;
-                    return (
-                      <button
-                        key={g}
-                        type="button"
-                        role="option"
-                        aria-selected={selected}
-                        onClick={() => {
-                          onChangeGym(g);
-                          setGymMenuOpen(false);
-                        }}
-                        className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-left text-[13px] flex items-center justify-between gap-2 cursor-pointer transition ${
-                          selected
-                            ? 'kora-chip is-active font-semibold'
-                            : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        <span className="truncate">{g}</span>
-                        {selected && <Check className="w-4 h-4 text-accent shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              aria-label="Einstellungen, Design & Backup öffnen"
-              className="liquid-pill w-11 h-11 rounded-full flex items-center justify-center active:scale-95 transition-transform cursor-pointer"
-            >
-              <Settings className="w-[18px] h-[18px] opacity-85" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Einstellungen, Design & Backup öffnen"
+            className="liquid-pill w-11 h-11 rounded-full flex items-center justify-center active:scale-95 transition-transform cursor-pointer shrink-0"
+          >
+            <Settings className="w-[18px] h-[18px] opacity-85" />
+          </button>
         </div>
       </header>
     </>

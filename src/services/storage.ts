@@ -3,7 +3,13 @@ import { Preferences } from '@capacitor/preferences';
 import Dexie, { type Table } from 'dexie';
 import { writeSyncLogoVariant } from '../components/KoraLogo';
 import { DEMO_SEED } from '../data/demoSeed';
-import { ActiveWorkoutState, KoraSnapshot, LogoVariant } from '../types/kora';
+import {
+  ActiveWorkoutState,
+  Exercise,
+  KoraSnapshot,
+  LogoVariant,
+  WorkoutSessionExerciseSummary
+} from '../types/kora';
 
 export const CURRENT_SCHEMA_VERSION = 2;
 
@@ -59,6 +65,183 @@ export function mergeActiveWorkoutRecovery(
   return base;
 }
 
+function normalizeExerciseNameKey(name: string): string {
+  return name.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function parseLeadingWeight(value: string | undefined): number {
+  if (!value) return 0;
+  const match = value.replace(',', '.').match(/\d+(?:\.\d+)?/);
+  return match ? Number(match[0]) || 0 : 0;
+}
+
+/**
+ * Merges exercises that share the same normalized name (e.g. legacy studio
+ * duplicates) into a single canonical exercise, always keeping the highest
+ * topWeight, highest per-set weight, and unified notes/history references.
+ */
+export function deduplicateExercisesKeepingHighest(snapshot: KoraSnapshot): KoraSnapshot {
+  const groups = new Map<string, Exercise[]>();
+  const orderedKeys: string[] = [];
+
+  for (const ex of snapshot.exercises) {
+    const key = normalizeExerciseNameKey(ex.name);
+    let bucket = groups.get(key);
+    if (!bucket) {
+      bucket = [];
+      groups.set(key, bucket);
+      orderedKeys.push(key);
+    }
+    bucket.push(ex);
+  }
+
+  let hasDuplicates = false;
+  for (const bucket of groups.values()) {
+    if (bucket.length > 1) {
+      hasDuplicates = true;
+      break;
+    }
+  }
+  if (!hasDuplicates) return snapshot;
+
+  const idRemap = new Map<string, string>();
+  const dedupedExercises: Exercise[] = [];
+
+  for (const key of orderedKeys) {
+    const bucket = groups.get(key)!;
+    const primary = bucket[0];
+    if (bucket.length === 1) {
+      dedupedExercises.push(primary);
+      continue;
+    }
+
+    for (let i = 1; i < bucket.length; i++) {
+      idRemap.set(bucket[i].id, primary.id);
+    }
+
+    const peakValues = bucket
+      .map((item) => item.topWeight)
+      .filter((w): w is number => typeof w === 'number' && Number.isFinite(w));
+    const mergedTopWeight = peakValues.length > 0 ? Math.max(...peakValues) : null;
+
+    const maxSetCount = Math.max(0, ...bucket.map((item) => item.sets.length));
+    const mergedSets = Array.from({ length: maxSetCount }, (_, idx) => {
+      const candidates = bucket
+        .map((item) => item.sets[idx])
+        .filter((s): s is NonNullable<typeof s> => Boolean(s));
+      const bestSet = candidates.reduce(
+        (best, curr) => ((curr.weight || 0) > (best.weight || 0) ? curr : best),
+        candidates[0]
+      );
+      return {
+        ...bestSet,
+        id: primary.sets[idx]?.id ?? bestSet.id,
+        done: candidates.some((s) => s.done)
+      };
+    });
+
+    const mergedGymSettings: Record<string, string> = {};
+    for (const item of bucket) {
+      for (const [k, v] of Object.entries(item.gymSettings ?? {})) {
+        if (v && v.trim() && !mergedGymSettings[k]) {
+          mergedGymSettings[k] = v;
+        }
+      }
+    }
+
+    const bestTargetWeight = bucket.reduce((best, item) => {
+      return parseLeadingWeight(item.targetWeight) > parseLeadingWeight(best)
+        ? item.targetWeight
+        : best;
+    }, primary.targetWeight);
+
+    dedupedExercises.push({
+      ...primary,
+      topWeight: mergedTopWeight,
+      targetWeight: bestTargetWeight,
+      gymSettings: mergedGymSettings,
+      sets: mergedSets
+    });
+  }
+
+  const remapUniqueIds = (ids: string[] | undefined): string[] | undefined => {
+    if (!Array.isArray(ids)) return ids;
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const id of ids) {
+      const mapped = idRemap.get(id) ?? id;
+      if (!seen.has(mapped)) {
+        seen.add(mapped);
+        out.push(mapped);
+      }
+    }
+    return out;
+  };
+
+  snapshot.exercises = dedupedExercises;
+
+  snapshot.plans = snapshot.plans.map((plan) => {
+    const nextIds = remapUniqueIds(plan.exerciseIds) ?? [];
+    let nextConfigs = plan.exerciseConfigs;
+    if (plan.exerciseConfigs) {
+      nextConfigs = {};
+      for (const [exId, cfg] of Object.entries(plan.exerciseConfigs)) {
+        const mapped = idRemap.get(exId) ?? exId;
+        if (!nextConfigs[mapped]) {
+          nextConfigs[mapped] = cfg;
+        }
+      }
+    }
+    return {
+      ...plan,
+      exerciseIds: nextIds,
+      exerciseConfigs: nextConfigs
+    };
+  });
+
+  snapshot.activeWorkout.sessionExerciseIds = remapUniqueIds(
+    snapshot.activeWorkout.sessionExerciseIds
+  );
+  snapshot.activeWorkout.removedInSessionIds = remapUniqueIds(
+    snapshot.activeWorkout.removedInSessionIds
+  );
+  if (snapshot.activeWorkout.focusedExerciseId) {
+    snapshot.activeWorkout.focusedExerciseId =
+      idRemap.get(snapshot.activeWorkout.focusedExerciseId) ??
+      snapshot.activeWorkout.focusedExerciseId;
+  }
+
+  snapshot.history = snapshot.history.map((record) => {
+    const byId = new Map<string, WorkoutSessionExerciseSummary>();
+    for (const item of record.summary) {
+      const mappedId = idRemap.get(item.exerciseId) ?? item.exerciseId;
+      const existing = byId.get(mappedId);
+      if (!existing) {
+        byId.set(mappedId, { ...item, exerciseId: mappedId });
+      } else {
+        byId.set(mappedId, {
+          ...existing,
+          sets: existing.sets + item.sets,
+          maxWeight: Math.max(existing.maxWeight, item.maxWeight),
+          volumeKg: existing.volumeKg + item.volumeKg,
+          bestSetReps:
+            item.maxWeight >= existing.maxWeight
+              ? (item.bestSetReps ?? existing.bestSetReps)
+              : existing.bestSetReps,
+          estimated1RM: Math.max(existing.estimated1RM ?? 0, item.estimated1RM ?? 0) || undefined,
+          isNewPR: Boolean(existing.isNewPR || item.isNewPR)
+        });
+      }
+    }
+    return {
+      ...record,
+      summary: Array.from(byId.values())
+    };
+  });
+
+  return snapshot;
+}
+
 export function migrateSnapshot(raw: Partial<KoraSnapshot>): KoraSnapshot {
   const defaults = cloneSnapshot(DEMO_SEED);
   const exercises = Array.isArray(raw.exercises) ? raw.exercises : defaults.exercises;
@@ -97,7 +280,7 @@ export function migrateSnapshot(raw: Partial<KoraSnapshot>): KoraSnapshot {
       ? raw.coachMessages
       : [];
 
-  return {
+  return deduplicateExercisesKeepingHighest({
     schemaVersion: CURRENT_SCHEMA_VERSION,
     exercises,
     plans,
@@ -137,7 +320,7 @@ export function migrateSnapshot(raw: Partial<KoraSnapshot>): KoraSnapshot {
       ...rawSettings,
       workoutFinishReminderMinutes: normalizedReminder
     }
-  };
+  });
 }
 
 export function readSyncActiveWorkout(): ActiveWorkoutState | null {

@@ -459,3 +459,85 @@ body.kora-is-dragging * {
 .animate-kora-breath {
   animation: koraBreath 2.4s ease-in-out infinite;
 }
+
+/* Smooth CSS Scroll-Snap Swipe-to-Remove on collapsed Train exercise cards */
+.kora-swipe-item {
+  position: relative;
+  border-radius: 22px;
+  overflow: clip;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.kora-swipe-item.is-removing {
+  opacity: 0;
+  transform: scale(0.96);
+  pointer-events: none;
+}
+
+.kora-swipe-backdrop {
+  position: absolute;
+  inset: 0;
+  border-radius: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 1.25rem;
+  background: linear-gradient(
+    90deg,
+    rgba(239, 68, 68, 0.04) 0%,
+    rgba(239, 68, 68, 0.22) 60%,
+    rgba(239, 68, 68, 0.34) 100%
+  );
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  color: #ef4444;
+  opacity: 0;
+  transition: opacity 140ms ease;
+  pointer-events: none;
+}
+
+.kora-swipe-item.is-swiping .kora-swipe-backdrop {
+  opacity: 1;
+}
+
+.kora-swipe-backdrop-inner {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.72;
+  transform: scale(0.92);
+  transition: transform 180ms ease, opacity 180ms ease;
+}
+
+.kora-swipe-item.is-activating .kora-swipe-backdrop-inner {
+  opacity: 1;
+  transform: scale(1.08);
+}
+
+.kora-swipe-track {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 100% 100%;
+  overflow-x: auto;
+  overflow-y: clip;
+  overscroll-behavior-x: none;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.kora-swipe-track::-webkit-scrollbar {
+  display: none;
+}
+
+.kora-swipe-content {
+  scroll-snap-align: start;
+  min-width: 0;
+}
+
+.kora-swipe-spacer {
+  scroll-snap-align: start;
+  pointer-events: none;
+}
