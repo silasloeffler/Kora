@@ -46,7 +46,9 @@ import { computeReadinessScore } from '../services/healthConnect';
 import { extractSuggestedPlan, isCronScheduleDueToday } from '../services/aiCoach';
 import {
   cancelRestTimerNotification,
+  claimNotificationActionOnce,
   getNotificationPermissionStatus,
+  resetProcessedNotificationActionsForTest,
   scheduleRestTimerNotification
 } from '../services/notifications';
 import {
@@ -367,18 +369,60 @@ describe('Background Notification Actions (+30s, Next Set) & 30/60m Finish Remin
     expect(ext2.targetEndTime).toBe(now + 30_000);
   });
 
-  it('advances to next set/exercise directly from background notification action', () => {
+  it('advances ONLY ONE set per next_set action, keeps focus on same exercise while sets remain, and deduplicates live+drain replays', () => {
     const snap = cloneSnapshot(DEMO_SEED);
     const now = 1_700_000_000_000;
     const firstEx = snap.exercises[0];
+    const secondEx = snap.exercises[1];
+    expect(firstEx.sets.length).toBeGreaterThanOrEqual(3);
     snap.activeWorkout.focusedExerciseId = firstEx.id;
+    // Simulate Set 1 already completed in app
+    firstEx.sets[0].done = true;
 
-    const res = advanceNextSetOrExercise(snap, now);
-    expect(res.completedSet).toBe(true);
-    expect(res.exerciseName).toBe(firstEx.name);
+    // Tap "→ Nächster Satz" once in push notification -> MUST only check off Set 2, NOT finish whole exercise
+    const res1 = advanceNextSetOrExercise(snap, now);
+    expect(res1.completedSet).toBe(true);
+    expect(res1.exerciseName).toBe(firstEx.name);
+    expect(res1.nextExerciseName).toBe(firstEx.name);
+    expect(res1.exerciseCompleted).toBe(false);
+    expect(res1.completedSetsInExercise).toBe(2);
+    expect(res1.totalSetsInExercise).toBe(firstEx.sets.length);
     expect(firstEx.sets[0].done).toBe(true);
+    expect(firstEx.sets[1].done).toBe(true);
+    expect(firstEx.sets[2].done).toBe(false);
+    expect(snap.activeWorkout.focusedExerciseId).toBe(firstEx.id);
     expect(snap.activeWorkout.isWorkoutActive).toBe(true);
     expect(snap.activeWorkout.restTimerTargetEndTime).toBe(now + firstEx.defaultRestSeconds * 1000);
+
+    // Same action ID delivered both live and via foreground queue drain must only claim ONCE
+    resetProcessedNotificationActionsForTest();
+    const evt = { id: '1700000000000_999', action: 'next_set' as const, timestamp: now };
+    expect(claimNotificationActionOnce(evt)).toBe(true);
+    expect(claimNotificationActionOnce({ ...evt })).toBe(false);
+
+    // Next distinct tap checks off Set 3 (final set) and ONLY THEN advances focus to the next exercise
+    const res2 = advanceNextSetOrExercise(snap, now + 90_000);
+    expect(res2.completedSet).toBe(true);
+    expect(res2.exerciseCompleted).toBe(true);
+    expect(firstEx.sets.every((s) => s.done)).toBe(true);
+    expect(snap.activeWorkout.focusedExerciseId).toBe(secondEx.id);
+    expect(secondEx.sets.every((s) => !s.done)).toBe(true);
+  });
+
+  it('prevents native Android double-replay via ackAction, non-retained notifyListeners, and next_set debounce', () => {
+    const testDir = path.dirname(fileURLToPath(import.meta.url));
+    const pluginJava = fs.readFileSync(
+      path.resolve(testDir, '../../android-native/app/src/main/java/com/silasloeffler/kora/KoraRestNotificationPlugin.java'),
+      'utf8'
+    );
+    const receiverJava = fs.readFileSync(
+      path.resolve(testDir, '../../android-native/app/src/main/java/com/silasloeffler/kora/KoraRestActionReceiver.java'),
+      'utf8'
+    );
+    expect(pluginJava).toContain('notifyListeners("notificationAction", data, false)');
+    expect(pluginJava).toContain('public void ackAction(');
+    expect(receiverJava).toContain('removeActionById(');
+    expect(receiverJava).toContain('NEXT_SET_DEBOUNCE_MS');
   });
 
   it('evaluates 30/60 minute inactivity finish reminder accurately', () => {

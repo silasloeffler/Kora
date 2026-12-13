@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kora-core-v5';
+const CACHE_NAME = 'kora-core-v6';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -103,6 +103,7 @@ function scheduleRestTimerInSw(options) {
   const restSeconds = Number(options.restSeconds) || 90;
   const exerciseId = options.exerciseId || '';
   const exerciseName = options.exerciseName || '';
+  const setProgress = options.setProgress || '';
 
   const delay = Math.max(0, targetEndTime - Date.now());
 
@@ -112,9 +113,14 @@ function scheduleRestTimerInSw(options) {
       minute: '2-digit',
       second: '2-digit'
     });
+    const ongoingTitle = exerciseName
+      ? setProgress
+        ? `Pause • ${exerciseName} (${setProgress})`
+        : `Pause läuft • ${exerciseName}`
+      : 'Satzpause läuft';
     self.registration
       .showNotification(
-        exerciseName ? `Pause läuft • ${exerciseName}` : 'Satzpause läuft',
+        ongoingTitle,
         {
           body: `Ende um ${endLabel} (${Math.ceil(delay / 1000)}s)`,
           icon: NOTIF_ICON,
@@ -131,6 +137,7 @@ function scheduleRestTimerInSw(options) {
             kind: 'rest_active',
             exerciseId,
             exerciseName,
+            setProgress,
             restSeconds,
             nextActionLabel,
             targetEndTime
@@ -367,7 +374,9 @@ self.addEventListener('notificationclick', (event) => {
 
     event.waitUntil(
       (async () => {
+        const actionId = `sw_${now}_${Math.random().toString(36).slice(2, 8)}`;
         const hadOpenClient = await broadcastOrEnqueueAction({
+          id: actionId,
           action: 'next_set',
           timestamp: now
         });
@@ -376,6 +385,7 @@ self.addEventListener('notificationclick', (event) => {
             targetEndTime: now + restSeconds * 1000,
             exerciseId: notifData.exerciseId,
             exerciseName: notifData.exerciseName,
+            setProgress: notifData.setProgress,
             restSeconds,
             nextActionLabel: notifData.nextActionLabel || '→ Nächster Satz',
             showOngoingControls: true,

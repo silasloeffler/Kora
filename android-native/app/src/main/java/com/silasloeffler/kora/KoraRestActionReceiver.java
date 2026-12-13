@@ -46,6 +46,8 @@ public class KoraRestActionReceiver extends BroadcastReceiver {
     private static final String KEY_REST_META = "last_rest_meta";
     private static final String KEY_FINISH_META = "last_finish_meta";
     private static final String KEY_LAST_EXPIRED_TARGET_MS = "last_expired_target_ms";
+    private static final String KEY_LAST_NEXT_SET_MS = "last_next_set_ms";
+    private static final long NEXT_SET_DEBOUNCE_MS = 650L;
 
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private static Runnable pendingInProcessExpiry = null;
@@ -90,15 +92,20 @@ public class KoraRestActionReceiver extends BroadcastReceiver {
         if (nextActionLabel == null || nextActionLabel.isEmpty()) {
             nextActionLabel = meta.optString("nextActionLabel", "→ Nächster Satz");
         }
+        String setProgress = intent.getStringExtra("setProgress");
+        if (setProgress == null || setProgress.isEmpty()) {
+            setProgress = meta.optString("setProgress", "");
+        }
         long targetEndTimeMs = intent.getLongExtra("targetEndTimeMs", meta.optLong("targetEndTimeMs", 0L));
-        fireRestTimerExpired(context, targetEndTimeMs, exerciseName, nextActionLabel);
+        fireRestTimerExpired(context, targetEndTimeMs, exerciseName, nextActionLabel, setProgress);
     }
 
     public static synchronized void fireRestTimerExpired(
         Context context,
         long targetEndTimeMs,
         String exerciseName,
-        String nextActionLabel
+        String nextActionLabel,
+        String setProgress
     ) {
         if (context == null) {
             return;
@@ -122,12 +129,16 @@ public class KoraRestActionReceiver extends BroadcastReceiver {
         }
 
         String safeName = exerciseName != null ? exerciseName.trim() : "";
+        String safeProgress = setProgress != null ? setProgress.trim() : "";
         String safeNextLabel = (nextActionLabel != null && !nextActionLabel.trim().isEmpty())
             ? nextActionLabel.trim()
             : "→ Nächster Satz";
 
-        String body = !safeName.isEmpty()
-            ? "Weiter geht's mit " + safeName + " — nächster Satz!"
+        String nameWithProgress = !safeName.isEmpty() && !safeProgress.isEmpty()
+            ? safeName + " (" + safeProgress + ")"
+            : safeName;
+        String body = !nameWithProgress.isEmpty()
+            ? "Weiter geht's mit " + nameWithProgress + " — nächster Satz!"
             : "Deine Pause ist um — bereit für den nächsten Satz!";
 
         Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
@@ -201,8 +212,9 @@ public class KoraRestActionReceiver extends BroadcastReceiver {
         String exerciseName = meta.optString("exerciseName", "");
         int restSeconds = meta.optInt("restSeconds", 90);
         String nextActionLabel = meta.optString("nextActionLabel", "→ Nächster Satz");
+        String setProgress = meta.optString("setProgress", "");
 
-        scheduleRestTimer(context, nextEnd, exerciseName, restSeconds, nextActionLabel);
+        scheduleRestTimer(context, nextEnd, exerciseName, restSeconds, nextActionLabel, setProgress);
         JSONObject payload = enqueueAction(context, "extend_30", 30, now);
         KoraRestNotificationPlugin.emitActionToWeb(payload);
     }
@@ -210,10 +222,17 @@ public class KoraRestActionReceiver extends BroadcastReceiver {
     private void handleNextSet(Context context) {
         long now = System.currentTimeMillis();
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        long lastNextSetMs = prefs.getLong(KEY_LAST_NEXT_SET_MS, 0L);
+        if (now - lastNextSetMs >= 0L && now - lastNextSetMs < NEXT_SET_DEBOUNCE_MS) {
+            return;
+        }
+        prefs.edit().putLong(KEY_LAST_NEXT_SET_MS, now).apply();
+
         JSONObject meta = readJsonObject(prefs.getString(KEY_REST_META, "{}"));
         String exerciseName = meta.optString("exerciseName", "");
         int restSeconds = Math.max(15, meta.optInt("restSeconds", 90));
         String nextActionLabel = meta.optString("nextActionLabel", "→ Nächster Satz");
+        String setProgress = meta.optString("setProgress", "");
 
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
@@ -223,7 +242,7 @@ public class KoraRestActionReceiver extends BroadcastReceiver {
 
         // Start fallback rest countdown right away so lockscreen stays updated even if WebView is frozen;
         // if JS is awake, it immediately replaces/cancels this via scheduleRestTimer/cancelRestTimer.
-        scheduleRestTimer(context, now + restSeconds * 1000L, exerciseName, restSeconds, nextActionLabel);
+        scheduleRestTimer(context, now + restSeconds * 1000L, exerciseName, restSeconds, nextActionLabel, setProgress);
 
         JSONObject payload = enqueueAction(context, "next_set", 0, now);
         KoraRestNotificationPlugin.emitActionToWeb(payload);
@@ -357,7 +376,8 @@ public class KoraRestActionReceiver extends BroadcastReceiver {
         long targetEndTimeMs,
         String exerciseName,
         int restSeconds,
-        String nextActionLabel
+        String nextActionLabel,
+        String setProgress
     ) {
         ensureChannels(context);
         cancelRestTimer(context);
@@ -368,6 +388,7 @@ public class KoraRestActionReceiver extends BroadcastReceiver {
         }
 
         String safeName = exerciseName != null ? exerciseName.trim() : "";
+        String safeProgress = setProgress != null ? setProgress.trim() : "";
         String safeNextLabel = (nextActionLabel != null && !nextActionLabel.trim().isEmpty())
             ? nextActionLabel.trim()
             : "→ Nächster Satz";
@@ -377,6 +398,7 @@ public class KoraRestActionReceiver extends BroadcastReceiver {
             meta.put("exerciseName", safeName);
             meta.put("restSeconds", Math.max(15, restSeconds));
             meta.put("nextActionLabel", safeNextLabel);
+            meta.put("setProgress", safeProgress);
             meta.put("targetEndTimeMs", targetEndTimeMs);
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
@@ -389,12 +411,14 @@ public class KoraRestActionReceiver extends BroadcastReceiver {
         // 1) Ongoing silent countdown notification with instant background controls
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null && canNotify(context) && targetEndTimeMs - now > 1500L) {
-            String title = safeName.isEmpty() ? "Satzpause läuft" : "Pause • " + safeName;
+            String title = safeName.isEmpty()
+                ? "Satzpause läuft"
+                : (!safeProgress.isEmpty() ? "Pause • " + safeName + " (" + safeProgress + ")" : "Pause • " + safeName);
             NotificationCompat.Builder liveBuilder = new NotificationCompat.Builder(context, CHANNEL_REST_LIVE)
                 .setSmallIcon(R.drawable.ic_stat_kora)
                 .setColor(0xFFFA2D48)
                 .setContentTitle(title)
-                .setContentText("Direkt verlängern oder nächsten Satz starten")
+                .setContentText("Direkt verlängern oder nächsten Satz abhaken")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
@@ -413,7 +437,7 @@ public class KoraRestActionReceiver extends BroadcastReceiver {
         // 2) In-process handler backup (fires reliably while process stays alive, deduplicated with AlarmManager)
         final Context appContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         long delayMs = Math.max(0L, targetEndTimeMs - now);
-        Runnable expiryRunnable = () -> fireRestTimerExpired(appContext, targetEndTimeMs, safeName, safeNextLabel);
+        Runnable expiryRunnable = () -> fireRestTimerExpired(appContext, targetEndTimeMs, safeName, safeNextLabel, safeProgress);
         pendingInProcessExpiry = expiryRunnable;
         MAIN_HANDLER.postDelayed(expiryRunnable, delayMs);
 
@@ -426,6 +450,7 @@ public class KoraRestActionReceiver extends BroadcastReceiver {
         alarmIntent.setAction(ACTION_TIMER_EXPIRED);
         alarmIntent.putExtra("exerciseName", safeName);
         alarmIntent.putExtra("nextActionLabel", safeNextLabel);
+        alarmIntent.putExtra("setProgress", safeProgress);
         alarmIntent.putExtra("targetEndTimeMs", targetEndTimeMs);
         PendingIntent alarmPi = PendingIntent.getBroadcast(
             context,
@@ -553,6 +578,33 @@ public class KoraRestActionReceiver extends BroadcastReceiver {
         } catch (Exception ignored) {
         }
         return item;
+    }
+
+    public static synchronized void removeActionById(Context context, String actionId) {
+        if (context == null || actionId == null || actionId.isEmpty()) {
+            return;
+        }
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String raw = prefs.getString(KEY_QUEUE, "[]");
+        try {
+            JSONArray arr = new JSONArray(raw);
+            JSONArray kept = new JSONArray();
+            boolean changed = false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj != null && actionId.equals(obj.optString("id", ""))) {
+                    changed = true;
+                    continue;
+                }
+                if (obj != null) {
+                    kept.put(obj);
+                }
+            }
+            if (changed) {
+                prefs.edit().putString(KEY_QUEUE, kept.toString()).apply();
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     public static synchronized JSONArray drainQueue(Context context) {

@@ -41,7 +41,9 @@ public class KoraRestNotificationPlugin extends Plugin {
         mainHandler.post(() -> {
             try {
                 JSObject data = JSObject.fromJSONObject(payload);
-                instance.notifyListeners("notificationAction", data, true);
+                // retainUntilConsumed MUST stay false: SharedPreferences queue + drainPendingActions
+                // handles cold/background delivery; retaining causes duplicate replays on re-subscribe.
+                instance.notifyListeners("notificationAction", data, false);
             } catch (Exception ignored) {
             }
         });
@@ -81,13 +83,15 @@ public class KoraRestNotificationPlugin extends Plugin {
         String exerciseName = call.getString("exerciseName", "");
         int restSeconds = call.getInt("restSeconds", 90);
         String nextActionLabel = call.getString("nextActionLabel", "→ Nächster Satz");
+        String setProgress = call.getString("setProgress", "");
 
         KoraRestActionReceiver.scheduleRestTimer(
             getContext(),
             targetEndTimeMs,
             exerciseName,
             restSeconds,
-            nextActionLabel
+            nextActionLabel,
+            setProgress
         );
         call.resolve();
     }
@@ -132,6 +136,13 @@ public class KoraRestNotificationPlugin extends Plugin {
         JSObject res = new JSObject();
         res.put("sent", sent);
         call.resolve(res);
+    }
+
+    @PluginMethod
+    public void ackAction(PluginCall call) {
+        String id = call.getString("id", "");
+        KoraRestActionReceiver.removeActionById(getContext(), id);
+        call.resolve();
     }
 
     @PluginMethod

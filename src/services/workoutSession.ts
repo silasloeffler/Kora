@@ -209,6 +209,11 @@ export function advanceNextSetOrExercise(
   completedSet: boolean;
   exerciseName: string;
   nextExerciseName: string | null;
+  completedSetsInExercise: number;
+  totalSetsInExercise: number;
+  exerciseCompleted: boolean;
+  nextSetProgress: string;
+  nextActionLabel: string;
   restSeconds: number;
   allExercisesDone: boolean;
   isNewPR: boolean;
@@ -236,6 +241,11 @@ export function advanceNextSetOrExercise(
       completedSet: false,
       exerciseName: '',
       nextExerciseName: null,
+      completedSetsInExercise: 0,
+      totalSetsInExercise: 0,
+      exerciseCompleted: false,
+      nextSetProgress: '',
+      nextActionLabel: '→ Nächster Satz',
       restSeconds: snapshot.settings.defaultRestSeconds || 90,
       allExercisesDone: true,
       isNewPR: false,
@@ -243,9 +253,14 @@ export function advanceNextSetOrExercise(
     };
   }
 
+  // Check off ONLY the single next open set of the currently focused exercise
   const targetSet = targetEx.sets.find((s) => !s.done)!;
   targetSet.done = true;
   targetSet.completedAt = now;
+
+  const completedSetsInExercise = targetEx.sets.filter((s) => s.done).length;
+  const totalSetsInExercise = targetEx.sets.length;
+  const exerciseCompleted = !hasOpenSet(targetEx);
 
   const isNewPR =
     targetSet.weight > 0 &&
@@ -257,7 +272,8 @@ export function advanceNextSetOrExercise(
   aw.lastUpdatedAt = now;
 
   let nextEx: Exercise | null = null;
-  if (hasOpenSet(targetEx)) {
+  if (!exerciseCompleted) {
+    // Stay on the exact same exercise while open sets remain
     nextEx = targetEx;
     aw.focusedExerciseId = targetEx.id;
   } else {
@@ -286,10 +302,23 @@ export function advanceNextSetOrExercise(
     aw.restTimerPausedRemaining = null;
   }
 
+  const nextDoneInTarget = nextEx ? nextEx.sets.filter((s) => s.done).length : 0;
+  const nextTotalInTarget = nextEx ? nextEx.sets.length : 0;
+  const nextSetProgress =
+    nextEx && nextTotalInTarget > 0
+      ? `Satz ${Math.min(nextDoneInTarget + 1, nextTotalInTarget)}/${nextTotalInTarget}`
+      : '';
+  const nextActionLabel = exerciseCompleted ? '→ Nächste Übung' : '→ Nächster Satz';
+
   return {
     completedSet: true,
     exerciseName: targetEx.name,
     nextExerciseName: nextEx?.name ?? null,
+    completedSetsInExercise,
+    totalSetsInExercise,
+    exerciseCompleted,
+    nextSetProgress,
+    nextActionLabel,
     restSeconds,
     allExercisesDone,
     isNewPR,

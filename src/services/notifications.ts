@@ -30,6 +30,7 @@ export interface NotificationActionEvent {
 export interface ScheduleRestTimerOptions {
   restSeconds?: number;
   nextActionLabel?: string;
+  setProgress?: string;
   exerciseId?: string;
   showOngoingControls?: boolean;
 }
@@ -41,6 +42,7 @@ interface KoraRestNotificationPluginInterface {
     exerciseName: string;
     restSeconds: number;
     nextActionLabel: string;
+    setProgress?: string;
   }): Promise<void>;
   cancelRestTimer(): Promise<void>;
   scheduleFinishReminder(options: {
@@ -54,6 +56,7 @@ interface KoraRestNotificationPluginInterface {
     body: string;
     tag: string;
   }): Promise<{ sent: boolean }>;
+  ackAction(options: { id: string }): Promise<void>;
   drainPendingActions(): Promise<{ actions: NotificationActionEvent[] }>;
   addListener(
     eventName: 'notificationAction',
@@ -257,11 +260,14 @@ export async function scheduleRestTimerNotification(
   }
 
   const cleanExercise = exerciseName?.trim() ?? '';
+  const setProgress = options?.setProgress?.trim() ?? '';
   const nextActionLabel = options?.nextActionLabel?.trim() || '→ Nächster Satz';
   const restSeconds = options?.restSeconds ?? 90;
   const title = 'Satzpause beendet 💪';
-  const body = cleanExercise
-    ? `Weiter geht's mit ${cleanExercise} — nächster Satz!`
+  const labelWithProgress =
+    cleanExercise && setProgress ? `${cleanExercise} (${setProgress})` : cleanExercise;
+  const body = labelWithProgress
+    ? `Weiter geht's mit ${labelWithProgress} — nächster Satz!`
     : 'Deine Pause ist um — bereit für den nächsten Satz!';
 
   try {
@@ -276,7 +282,8 @@ export async function scheduleRestTimerNotification(
           targetEndTimeMs,
           exerciseName: cleanExercise,
           restSeconds,
-          nextActionLabel
+          nextActionLabel,
+          setProgress
         });
         return;
       } catch {
@@ -309,6 +316,7 @@ export async function scheduleRestTimerNotification(
       body,
       exerciseId: options?.exerciseId ?? '',
       exerciseName: cleanExercise,
+      setProgress,
       restSeconds,
       nextActionLabel,
       showOngoingControls: options?.showOngoingControls ?? true
@@ -375,11 +383,43 @@ function isKnownNotificationAction(value: unknown): value is NotificationActionT
   );
 }
 
+/**
+ * Shared module-level deduplication cache for notification actions.
+ * Prevents the same native/SW action from being executed twice when both a live
+ * listener (`emitActionToWeb`) and a foreground queue drain (`drainPendingNotificationActions`)
+ * observe the same action ID.
+ */
+const processedActionKeys = new Set<string>();
+
+export function buildNotificationActionKey(event: NotificationActionEvent): string {
+  return event.id ? `id:${event.id}` : `${event.action}:${event.timestamp}`;
+}
+
+/** Returns true if this action is new and marks it processed; false if already handled. */
+export function claimNotificationActionOnce(event: NotificationActionEvent): boolean {
+  const key = buildNotificationActionKey(event);
+  if (processedActionKeys.has(key)) {
+    return false;
+  }
+  processedActionKeys.add(key);
+  if (processedActionKeys.size > 200) {
+    const oldest = processedActionKeys.values().next().value;
+    if (oldest) processedActionKeys.delete(oldest);
+  }
+  return true;
+}
+
+export function resetProcessedNotificationActionsForTest(): void {
+  processedActionKeys.clear();
+}
+
 export async function drainPendingNotificationActions(): Promise<NotificationActionEvent[]> {
   if (isNativePlatform()) {
     try {
       const res = await KoraRestNotification.drainPendingActions();
-      return (res.actions ?? []).filter((a) => isKnownNotificationAction(a?.action));
+      return (res.actions ?? []).filter(
+        (a) => isKnownNotificationAction(a?.action) && claimNotificationActionOnce(a)
+      );
     } catch {
       return [];
     }
@@ -426,7 +466,7 @@ export async function drainPendingNotificationActions(): Promise<NotificationAct
     });
 
     db.close();
-    return items;
+    return items.filter((item) => claimNotificationActionOnce(item));
   } catch {
     return [];
   }
@@ -435,14 +475,10 @@ export async function drainPendingNotificationActions(): Promise<NotificationAct
 export function subscribeNotificationActions(
   handler: (event: NotificationActionEvent) => void
 ): () => void {
-  const seenKeys = new Set<string>();
   const dispatchUnique = (event: NotificationActionEvent) => {
-    const key = event.id || `${event.action}:${event.timestamp}`;
-    if (seenKeys.has(key)) return;
-    seenKeys.add(key);
-    if (seenKeys.size > 100) {
-      const first = seenKeys.values().next().value;
-      if (first) seenKeys.delete(first);
+    if (!claimNotificationActionOnce(event)) return;
+    if (isNativePlatform() && event.id) {
+      void KoraRestNotification.ackAction({ id: event.id }).catch(() => undefined);
     }
     handler(event);
   };

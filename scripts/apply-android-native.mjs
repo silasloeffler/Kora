@@ -26,9 +26,10 @@ if (!existsSync(DEST)) {
 
 cpSync(SRC, DEST, { recursive: true, force: true });
 
-// Remove legacy Capacitor raster splash.png files so @drawable/splash resolves to drawable/splash.xml
+// Remove legacy Capacitor raster splash.png files and obsolete opaque launcher background color
 const resDir = join(DEST, 'app', 'src', 'main', 'res');
 if (existsSync(resDir)) {
+  rmSync(join(resDir, 'values', 'kora_launcher_background.xml'), { force: true });
   for (const entry of readdirSync(resDir, { withFileTypes: true })) {
     if (entry.isDirectory() && /^drawable/.test(entry.name)) {
       const legacySplash = join(resDir, entry.name, 'splash.png');

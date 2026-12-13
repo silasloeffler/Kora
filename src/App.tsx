@@ -77,6 +77,8 @@ import { InsightsView } from './views/InsightsView';
 
 export function App() {
   const [snapshot, setSnapshot] = useState<KoraSnapshot | null>(null);
+  const snapshotRef = useRef<KoraSnapshot | null>(null);
+  snapshotRef.current = snapshot;
   const [activeTab, setActiveTab] = useState<AppTab>('core');
   const [recoveredBannerVisible, setRecoveredBannerVisible] = useState(false);
   const [hasPersonalLocalSeed, setHasPersonalLocalSeed] = useState(false);
@@ -267,6 +269,7 @@ export function App() {
       const next = cloneSnapshot(prev);
       updater(next);
       next.activeWorkout.lastUpdatedAt = Date.now();
+      snapshotRef.current = next;
       void persistSnapshot(next);
       return next;
     });
@@ -284,24 +287,25 @@ export function App() {
         return;
       }
 
+      const current = snapshotRef.current;
+      if (!current) return;
+
       if (evt.action === 'snooze_finish_30') {
-        setSnapshot((prev) => {
-          if (!prev) return prev;
-          const next = cloneSnapshot(prev);
-          next.activeWorkout.lastActivityAt = actionTime;
-          next.activeWorkout.finishReminderNotifiedAt = null;
-          next.activeWorkout.lastUpdatedAt = Date.now();
-          void persistSnapshot(next);
-          if (next.settings.notificationsEnabled) {
-            void scheduleWorkoutFinishReminder(
-              actionTime + 30 * 60_000,
-              next.activeWorkout.sessionName || 'Training',
-              30,
-              true
-            );
-          }
-          return next;
-        });
+        const next = cloneSnapshot(current);
+        next.activeWorkout.lastActivityAt = actionTime;
+        next.activeWorkout.finishReminderNotifiedAt = null;
+        next.activeWorkout.lastUpdatedAt = Date.now();
+        snapshotRef.current = next;
+        setSnapshot(next);
+        void persistSnapshot(next);
+        if (next.settings.notificationsEnabled) {
+          void scheduleWorkoutFinishReminder(
+            actionTime + 30 * 60_000,
+            next.activeWorkout.sessionName || 'Training',
+            30,
+            true
+          );
+        }
         setFinishReminderDue(false);
         showToast('Erinnerung um 30 Min verschoben');
         return;
@@ -309,34 +313,26 @@ export function App() {
 
       if (evt.action === 'extend_30') {
         timerFinishedAlertedRef.current = false;
-        let notifPayload: { targetEndTime: number; exerciseName?: string; enabled: boolean } | null =
-          null;
+        const next = cloneSnapshot(current);
+        const ext = extendRestTimerBySeconds(next, evt.seconds ?? 30, actionTime);
+        snapshotRef.current = next;
+        setSnapshot(next);
+        void persistSnapshot(next);
+        scheduleFinishReminderForDraft(next, actionTime);
 
-        setSnapshot((prev) => {
-          if (!prev) return prev;
-          const next = cloneSnapshot(prev);
-          const ext = extendRestTimerBySeconds(next, evt.seconds ?? 30, actionTime);
-          void persistSnapshot(next);
-          notifPayload = {
-            targetEndTime: ext.targetEndTime,
-            exerciseName: ext.exerciseName,
-            enabled: next.settings.notificationsEnabled
-          };
-          scheduleFinishReminderForDraft(next, actionTime);
-          return next;
-        });
-
-        if (notifPayload) {
-          const p = notifPayload as {
-            targetEndTime: number;
-            exerciseName?: string;
-            enabled: boolean;
-          };
-          if (p.enabled && p.targetEndTime > Date.now()) {
-            void scheduleRestTimerNotification(p.targetEndTime, p.exerciseName, true, {
-              showOngoingControls: true
-            });
-          }
+        if (next.settings.notificationsEnabled && ext.targetEndTime > Date.now()) {
+          const focusedEx = next.exercises.find((e) => e.id === next.activeWorkout.focusedExerciseId);
+          const doneCount = focusedEx ? focusedEx.sets.filter((s) => s.done).length : 0;
+          const totalCount = focusedEx ? focusedEx.sets.length : 0;
+          const setProgress =
+            focusedEx && totalCount > 0
+              ? `Satz ${Math.min(doneCount + 1, totalCount)}/${totalCount}`
+              : undefined;
+          void scheduleRestTimerNotification(ext.targetEndTime, ext.exerciseName, true, {
+            restSeconds: ext.totalSeconds,
+            setProgress,
+            showOngoingControls: true
+          });
         }
         showToast('+30s Pause über Benachrichtigung verlängert');
         return;
@@ -344,73 +340,47 @@ export function App() {
 
       if (evt.action === 'next_set') {
         timerFinishedAlertedRef.current = false;
-        let nextSideEffect: {
-          allExercisesDone: boolean;
-          targetEndTime: number | null;
-          exerciseName: string;
-          nextExerciseName: string | null;
-          restSeconds: number;
-          isNewPR: boolean;
-          weight: number;
-          enabled: boolean;
-        } | null = null;
+        const next = cloneSnapshot(current);
+        const res = advanceNextSetOrExercise(next, actionTime);
+        snapshotRef.current = next;
+        setSnapshot(next);
+        void persistSnapshot(next);
 
-        setSnapshot((prev) => {
-          if (!prev) return prev;
-          const next = cloneSnapshot(prev);
-          const res = advanceNextSetOrExercise(next, actionTime);
-          void persistSnapshot(next);
-          if (res.completedSet) {
-            nextSideEffect = {
-              allExercisesDone: res.allExercisesDone,
-              targetEndTime: next.activeWorkout.restTimerTargetEndTime,
-              exerciseName: res.exerciseName,
-              nextExerciseName: res.nextExerciseName,
-              restSeconds: res.restSeconds,
-              isNewPR: res.isNewPR,
-              weight: res.weight,
-              enabled: next.settings.notificationsEnabled
-            };
-            scheduleFinishReminderForDraft(next, actionTime);
-          }
-          return next;
-        });
+        if (!res.completedSet) {
+          return;
+        }
 
-        if (nextSideEffect) {
-          const se = nextSideEffect as {
-            allExercisesDone: boolean;
-            targetEndTime: number | null;
-            exerciseName: string;
-            nextExerciseName: string | null;
-            restSeconds: number;
-            isNewPR: boolean;
-            weight: number;
-            enabled: boolean;
-          };
-          if (se.allExercisesDone) {
-            void cancelRestTimerNotification();
+        scheduleFinishReminderForDraft(next, actionTime);
+
+        if (res.allExercisesDone) {
+          void cancelRestTimerNotification();
+          nextMotivation('exercise_done');
+          showToast('Letzter Satz erledigt — Session bereit zum Abschließen!');
+        } else {
+          if (res.isNewPR) {
+            nextMotivation('new_pr', { exerciseName: res.exerciseName, weight: res.weight });
+          } else if (res.exerciseCompleted) {
             nextMotivation('exercise_done');
-            showToast('Letzter Satz erledigt — Session bereit zum Abschließen!');
           } else {
-            if (se.isNewPR) {
-              nextMotivation('new_pr', { exerciseName: se.exerciseName, weight: se.weight });
-            } else {
-              nextMotivation('set_done');
-            }
-            if (se.enabled && se.targetEndTime && se.targetEndTime > Date.now()) {
-              void scheduleRestTimerNotification(
-                se.targetEndTime,
-                se.nextExerciseName ?? se.exerciseName,
-                true,
-                {
-                  restSeconds: se.restSeconds,
-                  nextActionLabel: '→ Nächster Satz',
-                  showOngoingControls: true
-                }
-              );
-            }
-            showToast(`Satz abgehakt: ${se.exerciseName}`);
+            nextMotivation('set_done');
           }
+          const targetEndTime = next.activeWorkout.restTimerTargetEndTime;
+          if (next.settings.notificationsEnabled && targetEndTime && targetEndTime > Date.now()) {
+            void scheduleRestTimerNotification(
+              targetEndTime,
+              res.nextExerciseName ?? res.exerciseName,
+              true,
+              {
+                restSeconds: res.restSeconds,
+                setProgress: res.nextSetProgress,
+                nextActionLabel: '→ Nächster Satz',
+                showOngoingControls: true
+              }
+            );
+          }
+          showToast(
+            `Satz ${res.completedSetsInExercise}/${res.totalSetsInExercise} abgehakt: ${res.exerciseName}`
+          );
         }
       }
     },
@@ -565,7 +535,8 @@ export function App() {
   const handleStartRestTimer = (
     seconds: number,
     exerciseNameOverride?: string,
-    nextActionLabel?: string
+    nextActionLabel?: string,
+    setProgress?: string
   ) => {
     timerFinishedAlertedRef.current = false;
     const started = startWallClockTimer(seconds);
@@ -588,6 +559,7 @@ export function App() {
             {
               restSeconds: seconds,
               nextActionLabel: nextActionLabel ?? '→ Nächster Satz',
+              setProgress,
               showOngoingControls: true
             }
           );
@@ -1279,7 +1251,9 @@ export function App() {
             }}
             onToggleSetDone={(exId, setId) => {
               const now = Date.now();
-              const sessionAlreadyActive = snapshot.activeWorkout.isWorkoutActive;
+              const base = snapshotRef.current ?? snapshot;
+              const sessionAlreadyActive = base.activeWorkout.isWorkoutActive;
+              const next = cloneSnapshot(base);
               let completedNow = false;
               let restSec = 90;
               let exName: string | undefined;
@@ -1289,48 +1263,55 @@ export function App() {
               let allSessionDoneNow = false;
               let isHalfwayNow = false;
               let nextActionLabel = '→ Nächster Satz';
-              let updatedSnap: KoraSnapshot | null = null;
+              let setProgress: string | undefined;
 
-              commitSnapshot((draft) => {
-                if (draft.activeWorkout.isWorkoutActive) {
-                  draft.activeWorkout.lastActivityAt = now;
-                  draft.activeWorkout.finishReminderNotifiedAt = null;
+              if (next.activeWorkout.isWorkoutActive) {
+                next.activeWorkout.lastActivityAt = now;
+                next.activeWorkout.finishReminderNotifiedAt = null;
+              }
+              next.activeWorkout.focusedExerciseId = exId;
+
+              const ex = next.exercises.find((e) => e.id === exId);
+              const st = ex?.sets.find((s) => s.id === setId);
+              if (st && ex) {
+                st.done = !st.done;
+                st.completedAt = st.done ? now : undefined;
+                completedNow = st.done;
+                restSec = ex.defaultRestSeconds ?? 90;
+                exName = ex.name;
+                setWeight = st.weight;
+
+                if (completedNow) {
+                  isNewPR = st.weight > 0 && (ex.topWeight === null || st.weight > ex.topWeight);
+                  const doneInEx = ex.sets.filter((s) => s.done).length;
+                  const totalInEx = ex.sets.length;
+                  const hasMoreInEx = doneInEx < totalInEx;
+                  exerciseCompletedNow = !hasMoreInEx;
+                  nextActionLabel = hasMoreInEx ? '→ Nächster Satz' : '→ Nächste Übung';
+                  setProgress = hasMoreInEx
+                    ? `Satz ${Math.min(doneInEx + 1, totalInEx)}/${totalInEx}`
+                    : undefined;
+
+                  const sessionIds = getEffectiveSessionExerciseIds(next);
+                  const sessionExs = sessionIds
+                    .map((id) => next.exercises.find((e) => e.id === id))
+                    .filter((e): e is Exercise => Boolean(e));
+                  const totalSets = sessionExs.reduce((acc, e) => acc + e.sets.length, 0);
+                  const doneSets = sessionExs.reduce(
+                    (acc, e) => acc + e.sets.filter((s) => s.done).length,
+                    0
+                  );
+                  allSessionDoneNow = totalSets > 0 && doneSets >= totalSets;
+                  isHalfwayNow =
+                    totalSets >= 4 &&
+                    doneSets === Math.ceil(totalSets / 2);
                 }
-                draft.activeWorkout.focusedExerciseId = exId;
+              }
 
-                const ex = draft.exercises.find((e) => e.id === exId);
-                const st = ex?.sets.find((s) => s.id === setId);
-                if (st && ex) {
-                  st.done = !st.done;
-                  st.completedAt = st.done ? now : undefined;
-                  completedNow = st.done;
-                  restSec = ex.defaultRestSeconds ?? 90;
-                  exName = ex.name;
-                  setWeight = st.weight;
-
-                  if (completedNow) {
-                    isNewPR = st.weight > 0 && (ex.topWeight === null || st.weight > ex.topWeight);
-                    const hasMoreInEx = ex.sets.some((s) => !s.done);
-                    exerciseCompletedNow = !hasMoreInEx;
-                    nextActionLabel = hasMoreInEx ? '→ Nächster Satz' : '→ Nächste Übung';
-
-                    const sessionIds = getEffectiveSessionExerciseIds(draft);
-                    const sessionExs = sessionIds
-                      .map((id) => draft.exercises.find((e) => e.id === id))
-                      .filter((e): e is Exercise => Boolean(e));
-                    const totalSets = sessionExs.reduce((acc, e) => acc + e.sets.length, 0);
-                    const doneSets = sessionExs.reduce(
-                      (acc, e) => acc + e.sets.filter((s) => s.done).length,
-                      0
-                    );
-                    allSessionDoneNow = totalSets > 0 && doneSets >= totalSets;
-                    isHalfwayNow =
-                      totalSets >= 4 &&
-                      doneSets === Math.ceil(totalSets / 2);
-                  }
-                }
-                updatedSnap = draft;
-              });
+              next.activeWorkout.lastUpdatedAt = now;
+              snapshotRef.current = next;
+              setSnapshot(next);
+              void persistSnapshot(next);
 
               if (!sessionAlreadyActive) {
                 if (completedNow) {
@@ -1340,9 +1321,7 @@ export function App() {
               }
 
               setFinishReminderDue(false);
-              if (updatedSnap) {
-                scheduleFinishReminderForDraft(updatedSnap, now);
-              }
+              scheduleFinishReminderForDraft(next, now);
 
               if (completedNow) {
                 if (allSessionDoneNow) {
@@ -1365,7 +1344,7 @@ export function App() {
                   } else {
                     nextMotivation('set_done');
                   }
-                  handleStartRestTimer(restSec, exName, nextActionLabel);
+                  handleStartRestTimer(restSec, exName, nextActionLabel, setProgress);
                 }
               }
             }}
