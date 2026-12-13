@@ -5,7 +5,6 @@ import {
   AppSettings,
   AppTab,
   CoachMessage,
-  CronSchedule,
   Exercise,
   KoraSnapshot,
   SuggestedPlanPayload,
@@ -68,11 +67,11 @@ import { ExerciseHistoryModal } from './components/ExerciseHistoryModal';
 import { ConfettiCelebration } from './components/ConfettiCelebration';
 import {
   SessionCelebrationData,
-  SessionCelebrationModal
+  SessionCelebrationModal,
+  SessionEffortFeedback
 } from './components/SessionCelebrationModal';
 import { CoreDashboardView } from './views/CoreDashboardView';
 import { TrainView } from './views/TrainView';
-import { MindJournalView } from './views/MindJournalView';
 import { CoachView } from './views/CoachView';
 import { InsightsView } from './views/InsightsView';
 
@@ -531,8 +530,6 @@ export function App() {
   }
 
   const latestHealth = snapshot.healthMetrics.slice(-1)[0];
-  const latestJournal = snapshot.journal.slice(-1)[0];
-  const latestCoachMsg = snapshot.coachMessages.slice(-1)[0];
   const isTimerRunning = snapshot.activeWorkout.restTimerTargetEndTime !== null;
   const focusedExercise = snapshot.exercises.find(
     (e) => e.id === snapshot.activeWorkout.focusedExerciseId
@@ -896,60 +893,16 @@ export function App() {
     return result.message;
   };
 
-  const handleRunCronNow = async (cronId: string) => {
-    const job = snapshot.cronSchedules.find((c) => c.id === cronId);
-    if (!job) return;
-    const msg = await handleSendCoachMessage(job.promptTemplate, `cron:${job.id}`);
+  const handleSaveSessionEffort = (sessionId: string, feedback: SessionEffortFeedback) => {
     commitSnapshot((draft) => {
-      draft.cronSchedules = draft.cronSchedules.map((c) =>
-        c.id === cronId
-          ? { ...c, lastRunAt: Date.now(), lastSummary: msg.content.slice(0, 90) }
-          : c
-      );
-    });
-    showToast(`Proaktiver Check-in "${job.name}" ausgeführt`);
-  };
-
-  const handleSaveJournal = async (entryInput: {
-    mood: number;
-    energy: number;
-    stress: number;
-    sleepQuality: number;
-    tags: string[];
-    note: string;
-  }) => {
-    const id = `j_${Date.now()}`;
-    const dateKey = new Date().toISOString().slice(0, 10);
-    commitSnapshot((draft) => {
-      draft.journal.push({
-        id,
-        createdAt: Date.now(),
-        dateKey,
-        ...entryInput
-      });
-    });
-
-    const reflectionPrompt = `Der Nutzer hat einen neuen Mental-Health-Tagebuch-Eintrag erstellt: Mood ${entryInput.mood}/10, Energie ${entryInput.energy}/10, Stress ${entryInput.stress}/10, Schlaf ${entryInput.sleepQuality}/10, Tags: ${entryInput.tags.join(', ')}. Notiz: "${entryInput.note}". Gib eine einfühlsame, 2-Satz-Reflexion für Körper & Geist.`;
-    const reply = await askKoraCoach({
-      prompt: reflectionPrompt,
-      apiKey: snapshot.settings.geminiApiKey,
-      model: snapshot.settings.geminiModel,
-      context: {
-        userName: snapshot.settings.userName,
-        currentGym: snapshot.activeWorkout.gym,
-        exercises: snapshot.exercises,
-        plans: snapshot.plans,
-        history: snapshot.history,
-        journal: snapshot.journal,
-        healthMetrics: snapshot.healthMetrics
-      },
-      triggerSource: 'journal:reflection'
-    });
-
-    commitSnapshot((draft) => {
-      const target = draft.journal.find((j) => j.id === id);
-      if (target) {
-        target.aiReflection = reply.message.content;
+      const target = draft.history.find((h) => h.id === sessionId);
+      if (!target) return;
+      target.effortRpe = feedback.effortRpe;
+      target.bodyFeel = feedback.bodyFeel;
+      if (feedback.sessionNote) {
+        target.sessionNote = feedback.sessionNote;
+      } else {
+        delete target.sessionNote;
       }
     });
   };
@@ -1091,26 +1044,6 @@ export function App() {
     );
   };
 
-  const handleToggleCron = (cronId: string) => {
-    commitSnapshot((draft) => {
-      draft.cronSchedules = draft.cronSchedules.map((c) =>
-        c.id === cronId ? { ...c, enabled: !c.enabled } : c
-      );
-    });
-  };
-
-  const handleAddCron = (newCron: Omit<CronSchedule, 'id' | 'lastRunAt'>) => {
-    commitSnapshot((draft) => {
-      const item: CronSchedule = {
-        ...newCron,
-        id: `cron_${Date.now()}`,
-        lastRunAt: null
-      };
-      draft.cronSchedules.push(item);
-    });
-    showToast(`Automatisierung "${newCron.name}" aktiviert`);
-  };
-
   const showFloatingWorkoutPill = snapshot.activeWorkout.isWorkoutActive;
   const isCoachTab = activeTab === 'coach';
 
@@ -1194,8 +1127,6 @@ export function App() {
             activeWorkout={snapshot.activeWorkout}
             plans={snapshot.plans}
             latestHealth={latestHealth}
-            latestCoachMessage={latestCoachMsg}
-            latestJournal={latestJournal}
             history={snapshot.history}
             isSyncingHealth={isSyncingHealth}
             finishReminderDue={finishReminderDue}
@@ -1208,12 +1139,6 @@ export function App() {
             onNavigateTab={(tab) => {
               if (tab === 'coach') setHasUnreadProactive(false);
               setActiveTab(tab);
-              scrollToTopSmooth();
-            }}
-            onRunProactiveCheckin={() => {
-              const firstCron = snapshot.cronSchedules[0];
-              if (firstCron) void handleRunCronNow(firstCron.id);
-              setActiveTab('coach');
               scrollToTopSmooth();
             }}
           />
@@ -1397,14 +1322,6 @@ export function App() {
           />
         )}
 
-        {activeTab === 'mind' && (
-          <MindJournalView
-            entries={snapshot.journal}
-            isGeneratingReflection={isSendingCoach}
-            onSaveEntry={(entry) => void handleSaveJournal(entry)}
-          />
-        )}
-
         {activeTab === 'coach' && (
           <CoachView
             messages={snapshot.coachMessages}
@@ -1419,7 +1336,6 @@ export function App() {
               showToast('Neuer Chat gestartet');
             }}
             onApplySuggestedPlan={handleApplySuggestedPlan}
-            onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
 
@@ -1520,6 +1436,7 @@ export function App() {
       <SessionCelebrationModal
         data={celebrationData}
         stats={gamificationStats}
+        onSaveFeedback={handleSaveSessionEffort}
         onViewInsights={() => {
           setCelebrationData(null);
           setActiveTab('insights');
@@ -1531,16 +1448,11 @@ export function App() {
       <SettingsModal
         isOpen={settingsOpen}
         settings={snapshot.settings}
-        cronSchedules={snapshot.cronSchedules}
         roadmap={snapshot.roadmap ?? []}
-        isSendingCoach={isSendingCoach}
         isExportingBackup={isExportingBackup}
         hasPersonalLocalSeed={hasPersonalLocalSeed}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={handleUpdateSettings}
-        onToggleCron={handleToggleCron}
-        onRunCronNow={(cronId) => void handleRunCronNow(cronId)}
-        onAddCron={handleAddCron}
         onTestNotification={() => void handleTestNotification()}
         onExportBackup={(mode) => void handleExportBackup(mode)}
         onImportBackup={(f) => void handleImportBackup(f)}

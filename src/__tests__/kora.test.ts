@@ -696,6 +696,20 @@ describe('3.50 Fixes: Direct Numeric Input, Deduplication (Highest Weight), & Ca
     ).toBeUndefined();
   });
 
+  it('round-trips post-workout effort RPE, body feel, and session notes via backup export/import', () => {
+    const snap = cloneSnapshot(DEMO_SEED);
+    snap.history[0].effortRpe = 8;
+    snap.history[0].bodyFeel = 9;
+    snap.history[0].sessionNote = 'Starker Fokus, Beine gut getroffen';
+
+    const json = exportSnapshotToJson(snap);
+    const reimported = parseImportedSnapshot(json);
+
+    expect(reimported.history[0].effortRpe).toBe(8);
+    expect(reimported.history[0].bodyFeel).toBe(9);
+    expect(reimported.history[0].sessionNote).toBe('Starker Fokus, Beine gut getroffen');
+  });
+
   it('keeps deduplicateExercisesKeepingHighest exported cleanly as a no-op when exercises are already unique', () => {
     const snap = cloneSnapshot(DEMO_SEED);
     const beforeCount = snap.exercises.length;

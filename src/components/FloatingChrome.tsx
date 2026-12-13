@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Brain,
   CircleDot,
   Dumbbell,
   LineChart,
@@ -184,8 +183,7 @@ const DOCK_ITEMS: Array<{
 }> = [
   { id: 'core', label: 'Core', icon: CircleDot },
   { id: 'train', label: 'Train', icon: Dumbbell },
-  { id: 'mind', label: 'Mind', icon: Brain },
-  { id: 'coach', label: 'Kora', icon: KoraNavIcon },
+  { id: 'coach', label: 'Coach', icon: KoraNavIcon },
   { id: 'insights', label: 'Insights', icon: LineChart }
 ];
 
@@ -210,20 +208,20 @@ export const KoraDock: React.FC<KoraDockProps> = ({
       >
         <div className="mx-auto w-full max-w-xl px-4">
           <div className="w-full pointer-events-auto liquid-glass-elevated rounded-full p-1">
-            {/* Flat minimalist sliding thumb matching the Train segmented filter */}
+            {/* Flat minimalist sliding thumb matching the C24 4-tab dock */}
             <div
               aria-hidden="true"
               className="absolute top-1 bottom-1 pointer-events-none"
               style={{
-                left: `calc(4px + ${activeIndex} * ((100% - 8px) / 5))`,
-                width: 'calc((100% - 8px) / 5)',
+                left: `calc(4px + ${activeIndex} * ((100% - 8px) / 4))`,
+                width: 'calc((100% - 8px) / 4)',
                 transition: 'left 320ms cubic-bezier(0.22, 1, 0.36, 1)'
               }}
             >
               <div className="w-full h-full rounded-full kora-dock-bubble" />
             </div>
 
-            <div className="relative z-10 grid grid-cols-5 gap-0">
+            <div className="relative z-10 grid grid-cols-4 gap-0">
               {DOCK_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;

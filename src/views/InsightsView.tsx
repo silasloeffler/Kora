@@ -239,10 +239,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
       </div>
 
       {/* 7-Day Health Connect Chart */}
-      <div className="liquid-glass rounded-[24px] p-4 space-y-3 overflow-hidden">
+      <div className="liquid-glass rounded-[22px] p-4 space-y-3 overflow-hidden">
         <div className="flex items-center justify-between">
           <h3 className="text-[15px] font-semibold flex items-center gap-1.5">
-            <Activity className="w-4 h-4 text-accent" />
+            <Activity className="w-4 h-4 kora-muted" />
             <span>Health Connect Readiness (7 Tage)</span>
           </h3>
           <span className="text-xs kora-muted">HRV &amp; Schlaf</span>
@@ -289,7 +289,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
       </div>
 
       {/* Compact Workout History List */}
-      <div className="liquid-glass rounded-[24px] overflow-hidden divide-y kora-hairline-divider">
+      <div className="liquid-glass rounded-[22px] overflow-hidden divide-y kora-hairline-divider">
         <div className="px-4 py-3.5 flex items-center justify-between">
           <h3 className="kora-eyebrow">Workout-Historie</h3>
           <span className="text-xs kora-muted tabular-nums">{history.length} Einheiten</span>
@@ -307,17 +307,28 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
               <div key={session.id} className="p-4 space-y-2.5 text-[13px]">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-[14.5px] truncate">{session.planName}</p>
-                    <p className="text-xs kora-muted mt-0.5 truncate">
-                      {session.dateLabel} • {session.gym} • {session.durationMinutes} Min •{' '}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="font-semibold text-[14.5px] truncate">{session.planName}</p>
+                      {typeof session.effortRpe === 'number' && (
+                        <span className="liquid-pill px-2 py-0.5 rounded-full text-[11px] font-medium kora-muted tabular-nums shrink-0">
+                          RPE {session.effortRpe}/10
+                          {typeof session.bodyFeel === 'number' ? ` · Gefühl ${session.bodyFeel}/10` : ''}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs kora-muted mt-0.5 truncate tabular-nums">
+                      {session.dateLabel} · {session.durationMinutes} Min ·{' '}
                       {session.totalVolumeKg.toLocaleString('de-DE')} kg
                     </p>
+                    {session.sessionNote && (
+                      <p className="text-xs kora-muted mt-1 italic">„{session.sessionNote}“</p>
+                    )}
                   </div>
                   <button
                     type="button"
                     onClick={() => onDeleteHistory(session.id)}
                     aria-label="Eintrag löschen"
-                    className="liquid-pill w-10 h-10 rounded-full flex items-center justify-center kora-muted hover:text-accent cursor-pointer transition shrink-0"
+                    className="liquid-pill w-10 h-10 rounded-full flex items-center justify-center kora-muted hover:text-red-400 cursor-pointer transition shrink-0"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>

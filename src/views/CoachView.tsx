@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Clock, Plus, Search, Send, SquarePen, X } from 'lucide-react';
+import { Check, Plus, Search, Send, SquarePen, X } from 'lucide-react';
 import { CoachMessage, SuggestedPlanPayload } from '../types/kora';
 import { KoraBadge, KoraLogo } from '../components/KoraLogo';
 import { PageHeader, RichText } from '../components/ui';
@@ -12,14 +12,13 @@ interface CoachViewProps {
   onSendMessage: (prompt: string) => void;
   onStartNewChat: () => void;
   onApplySuggestedPlan: (plan: SuggestedPlanPayload) => void;
-  onOpenSettings: () => void;
 }
 
 const QUICK_PROMPTS = [
-  'Analysiere meine Schwachstellen & Dysbalancen',
   'Erstelle einen 45-Min Express-Plan für heute',
-  'Wie passt mein Training heute zu HRV & Schlaf?',
-  'Stelle mir eine Reflexionsfrage für heute Abend'
+  'Erstelle einen neuen Push / Pull Plan',
+  'Gute Alternative für ein besetztes Gerät',
+  'Wann sollte ich das Trainingsgewicht steigern?'
 ];
 
 function formatMessageTime(timestamp: number): string {
@@ -36,8 +35,7 @@ export const CoachView: React.FC<CoachViewProps> = ({
   isSending,
   onSendMessage,
   onStartNewChat,
-  onApplySuggestedPlan,
-  onOpenSettings
+  onApplySuggestedPlan
 }) => {
   const [input, setInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -76,40 +74,24 @@ export const CoachView: React.FC<CoachViewProps> = ({
       <div className="shrink-0">
         <PageHeader
           leading={<KoraBadge size="md" />}
-          eyebrow={hasGeminiKey ? `${modelName} • Live Coach` : 'Lokaler Core-Coach'}
+          eyebrow={hasGeminiKey ? `${modelName} · Trainings-Assistent` : 'Trainings-Assistent'}
           title="Kora Coach"
           action={
-            <div className="flex items-center gap-1.5">
-              {!isNewChat && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    onStartNewChat();
-                  }}
-                  aria-label="Neuen Chat starten"
-                  title="Neuen Chat starten"
-                  className="min-h-[40px] rounded-full liquid-pill px-3 text-[12.5px] font-semibold flex items-center gap-1 cursor-pointer active:scale-95 transition"
-                >
-                  <SquarePen className="w-3.5 h-3.5 text-accent shrink-0" />
-                  <span>Neu</span>
-                </button>
-              )}
+            !isNewChat ? (
               <button
                 type="button"
-                onClick={onOpenSettings}
-                aria-label="Automatisierung & Coach-Einstellungen"
-                className="min-h-[40px] rounded-full liquid-pill px-3 text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer active:scale-95 transition"
+                onClick={() => {
+                  setSearchQuery('');
+                  onStartNewChat();
+                }}
+                aria-label="Neuen Chat starten"
+                title="Neuen Chat starten"
+                className="min-h-[42px] rounded-full liquid-pill px-3.5 text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer active:scale-95 transition"
               >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    hasGeminiKey ? 'bg-accent' : 'bg-current opacity-40'
-                  }`}
-                />
-                <Clock className="w-3.5 h-3.5 kora-muted shrink-0" />
-                <span>{isNewChat ? 'Automatisierung' : 'Auto'}</span>
+                <SquarePen className="w-3.5 h-3.5 kora-muted shrink-0" />
+                <span>Neu</span>
               </button>
-            </div>
+            ) : undefined
           }
         />
       </div>
@@ -149,11 +131,11 @@ export const CoachView: React.FC<CoachViewProps> = ({
               <KoraBadge size="lg" />
               <div className="space-y-1 max-w-[270px]">
                 <h2 className="text-[16px] font-semibold tracking-tight">
-                  Worüber möchtest du sprechen?
+                  Trainingsplan oder konkrete Frage?
                 </h2>
                 <p className="text-[12.5px] kora-muted leading-relaxed">
-                  Frag Kora zu Training, Schwachstellen, Regeneration oder starte über einen
-                  Vorschlag unten.
+                  Lass dir einen Plan zum direkten Übernehmen erstellen oder frag gezielt nach
+                  Übungen, Alternativen und Gewichts-Steigerungen.
                 </p>
               </div>
             </div>
@@ -271,7 +253,7 @@ export const CoachView: React.FC<CoachViewProps> = ({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Frag Kora zu Training, Schwachstellen oder Schlaf..."
+              placeholder="Trainingsplan erstellen oder konkrete Frage stellen..."
               className="flex-1 bg-transparent px-3.5 py-1.5 text-[14px] focus:outline-none min-w-0"
             />
             <button

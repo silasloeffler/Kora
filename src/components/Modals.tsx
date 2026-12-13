@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   Bell,
   Check,
-  Clock,
   Compass,
   Copy,
   Database,
@@ -25,7 +24,6 @@ import {
 } from 'lucide-react';
 import {
   AppSettings,
-  CronSchedule,
   Exercise,
   ExercisePattern,
   MuscleCategory,
@@ -737,16 +735,11 @@ export const AddExerciseModal: React.FC<AddExerciseModalProps> = ({
 interface SettingsModalProps {
   isOpen: boolean;
   settings: AppSettings;
-  cronSchedules: CronSchedule[];
   roadmap: RoadmapItem[];
-  isSendingCoach?: boolean;
   isExportingBackup?: boolean;
   hasPersonalLocalSeed: boolean;
   onClose: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
-  onToggleCron: (cronId: string) => void;
-  onRunCronNow: (cronId: string) => void;
-  onAddCron: (schedule: Omit<CronSchedule, 'id' | 'lastRunAt'>) => void;
   onTestNotification: () => void;
   onExportBackup: (mode?: 'save' | 'share') => void;
   onImportBackup: (file: File) => void;
@@ -778,16 +771,11 @@ const ROADMAP_STATUS_META: Record<
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   settings,
-  cronSchedules,
   roadmap,
-  isSendingCoach = false,
   isExportingBackup = false,
   hasPersonalLocalSeed,
   onClose,
   onUpdateSettings,
-  onToggleCron,
-  onRunCronNow,
-  onAddCron,
   onTestNotification,
   onExportBackup,
   onImportBackup,
@@ -799,10 +787,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [apiKeyDraft, setApiKeyDraft] = useState(settings.geminiApiKey);
   const [savedKeyTick, setSavedKeyTick] = useState(false);
-  const [showNewCron, setShowNewCron] = useState(false);
-  const [cronName, setCronName] = useState('');
-  const [cronTime, setCronTime] = useState('12:30');
-  const [cronPrompt, setCronPrompt] = useState('');
   const [roadmapDraft, setRoadmapDraft] = useState('');
   const [copiedRoadmap, setCopiedRoadmap] = useState(false);
   const [storageInfo, setStorageInfo] = useState<{
@@ -840,23 +824,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onUpdateSettings({ geminiApiKey: apiKeyDraft.trim() });
     setSavedKeyTick(true);
     setTimeout(() => setSavedKeyTick(false), 1800);
-  };
-
-  const handleCreateCron = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!cronName.trim() || !cronPrompt.trim()) return;
-    const [hh, mm] = cronTime.split(':').map((n) => Number(n) || 0);
-    onAddCron({
-      name: cronName.trim(),
-      cronExpression: `${mm} ${hh} * * *`,
-      timeLabel: `${cronTime} Täglich`,
-      category: 'readiness',
-      promptTemplate: cronPrompt.trim(),
-      enabled: true
-    });
-    setCronName('');
-    setCronPrompt('');
-    setShowNewCron(false);
   };
 
   return (
@@ -1073,104 +1040,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 })
               }
             />
-          </div>
-        </div>
-
-        {/* Coach Automatisierungen (Cron Schedules moved from CoachView) */}
-        <div className="p-3.5 rounded-2xl liquid-pill space-y-2.5 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <span className="font-semibold flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 kora-muted" />
-                <span>Coach Automatisierungen</span>
-              </span>
-              <p className="text-[10px] kora-muted mt-0.5">
-                Proaktive Check-ins aus Health Connect &amp; Tagebuch
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowNewCron((v) => !v)}
-              className="kora-chip is-active min-h-[38px] px-3 rounded-full text-xs font-semibold flex items-center gap-1 cursor-pointer active:scale-95 transition"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Cron</span>
-            </button>
-          </div>
-
-          {showNewCron && (
-            <form onSubmit={handleCreateCron} className="space-y-2 pt-1">
-              <div className="grid grid-cols-3 gap-2">
-                <input
-                  type="text"
-                  required
-                  value={cronName}
-                  onChange={(e) => setCronName(e.target.value)}
-                  placeholder="Titel (z. B. Mittagspuls)"
-                  className="col-span-2 liquid-pill rounded-xl px-3 min-h-[40px] focus:outline-none"
-                />
-                <input
-                  type="time"
-                  value={cronTime}
-                  onChange={(e) => setCronTime(e.target.value)}
-                  className="liquid-pill rounded-xl px-2.5 min-h-[40px] focus:outline-none"
-                />
-              </div>
-              <input
-                type="text"
-                required
-                value={cronPrompt}
-                onChange={(e) => setCronPrompt(e.target.value)}
-                placeholder="Prompt für den proaktiven Coach..."
-                className="w-full liquid-pill rounded-xl px-3 min-h-[40px] focus:outline-none"
-              />
-              <button
-                type="submit"
-                className="btn-accent w-full min-h-[44px] rounded-full font-semibold cursor-pointer active:scale-95 transition"
-              >
-                Cron-Job aktivieren
-              </button>
-            </form>
-          )}
-
-          <div className="divide-y kora-hairline-divider">
-            {cronSchedules.map((job) => (
-              <div key={job.id} className="py-2.5 first:pt-1 last:pb-0 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-semibold truncate">{job.name}</span>
-                    <span className="text-[10px] font-mono kora-muted px-2 py-0.5 rounded-full liquid-pill shrink-0">
-                      {job.timeLabel}
-                    </span>
-                  </div>
-                  <p className="text-[10px] kora-muted truncate mt-0.5">
-                    {job.lastSummary || job.promptTemplate}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onRunCronNow(job.id)}
-                    disabled={isSendingCoach}
-                    title="Jetzt proaktiv ausführen"
-                    className="liquid-pill min-h-[40px] px-3 rounded-full text-[11px] font-medium flex items-center gap-1 cursor-pointer active:scale-95 transition disabled:opacity-45"
-                  >
-                    <Play className="w-3 h-3 text-accent fill-current" />
-                    <span>Run</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onToggleCron(job.id)}
-                    className={`min-h-[40px] px-3 rounded-full text-[11px] font-semibold cursor-pointer active:scale-95 transition ${
-                      job.enabled ? 'kora-chip is-active' : 'liquid-pill kora-muted'
-                    }`}
-                  >
-                    {job.enabled ? 'ON' : 'OFF'}
-                  </button>
-                </div>
-              </div>
-            ))}
           </div>
         </div>
 

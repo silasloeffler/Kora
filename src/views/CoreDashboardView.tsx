@@ -1,32 +1,26 @@
 import React from 'react';
 import {
-  ArrowUpRight,
-  Brain,
   ChevronRight,
   Dumbbell,
+  LineChart,
   Play,
   RefreshCw
 } from 'lucide-react';
 import {
   ActiveWorkoutState,
   AppTab,
-  CoachMessage,
   HealthConnectDailyMetric,
-  JournalEntry,
   WorkoutPlan,
   WorkoutSessionRecord
 } from '../types/kora';
 import { formatElapsedMinutes } from '../services/timer';
-import { KoraBadge, KoraLogo } from '../components/KoraLogo';
-import { RichText } from '../components/ui';
+import { KoraLogo } from '../components/KoraLogo';
 
 interface CoreDashboardViewProps {
   userName: string;
   activeWorkout: ActiveWorkoutState;
   plans: WorkoutPlan[];
   latestHealth: HealthConnectDailyMetric | undefined;
-  latestCoachMessage: CoachMessage | undefined;
-  latestJournal: JournalEntry | undefined;
   history: WorkoutSessionRecord[];
   isSyncingHealth: boolean;
   finishReminderDue?: boolean;
@@ -34,7 +28,6 @@ interface CoreDashboardViewProps {
   onStartWorkout: (planId?: string) => void;
   onResumeWorkout: () => void;
   onNavigateTab: (tab: AppTab) => void;
-  onRunProactiveCheckin: () => void;
 }
 
 export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
@@ -42,22 +35,20 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
   activeWorkout,
   plans,
   latestHealth,
-  latestCoachMessage,
-  latestJournal,
   history,
   isSyncingHealth,
   finishReminderDue = false,
   onSyncHealth,
   onStartWorkout,
   onResumeWorkout,
-  onNavigateTab,
-  onRunProactiveCheckin
+  onNavigateTab
 }) => {
   const readiness = latestHealth?.readinessScore ?? 85;
   const activePlan = activeWorkout.activePlanId
     ? plans.find((p) => p.id === activeWorkout.activePlanId)
     : undefined;
   const sessionTitle = activeWorkout.sessionName || activePlan?.name || 'Freie Session';
+  const recentSessions = history.slice(-3).reverse();
 
   return (
     <div className="space-y-6">
@@ -83,7 +74,7 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
           <span>RHR {latestHealth?.restingHrBpm ?? 55}</span>
         </button>
 
-        {/* C24-Inspired 4 Quick-Action Frosted Square Tiles */}
+        {/* C24-Inspired 4 Focused Quick-Action Tiles */}
         <div className="grid grid-cols-4 gap-2 pt-3 max-w-sm mx-auto">
           <button
             type="button"
@@ -104,14 +95,14 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
 
           <button
             type="button"
-            onClick={() => onNavigateTab('mind')}
+            onClick={() => onNavigateTab('insights')}
             className="flex flex-col items-center gap-2 group cursor-pointer active:scale-95 transition-transform"
           >
             <span className="w-14 h-14 rounded-2xl liquid-pill flex items-center justify-center group-hover:opacity-85 transition">
-              <Brain className="w-5 h-5" />
+              <LineChart className="w-5 h-5" />
             </span>
             <span className="text-[12px] font-medium kora-muted group-hover:text-[var(--kora-text)] transition">
-              Tagebuch
+              Verlauf
             </span>
           </button>
 
@@ -196,58 +187,11 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
         </div>
       </section>
 
-      {/* Kora Coach Brief (C24 nested card structure) */}
-      <section className="liquid-glass rounded-[22px] p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <KoraBadge size="sm" />
-            <div className="min-w-0 leading-tight">
-              <p className="text-[14px] font-semibold tracking-tight">Kora Coach</p>
-              <p className="text-[12px] kora-muted">Täglicher Check-in</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onRunProactiveCheckin}
-            className="liquid-pill min-h-[42px] px-3.5 rounded-full text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer hover:opacity-85 active:scale-95 transition"
-          >
-            <KoraLogo mono className="w-3.5 h-3.5" />
-            <span>Check-in</span>
-          </button>
-        </div>
-
-        <div className="kora-card-nested rounded-2xl p-3.5">
-          <p className="text-[13.5px] leading-relaxed opacity-90 whitespace-pre-line">
-            <RichText
-              text={
-                latestCoachMessage?.content ??
-                'Kora überwacht Trainingslast, Regeneration und Mental-Journal für dein optimales Tempo.'
-              }
-            />
-          </p>
-        </div>
-
-        <div className="flex items-center justify-between pt-0.5">
-          <span className="text-[12px] kora-muted tabular-nums">
-            {latestHealth?.steps.toLocaleString('de-DE') ?? '6.120'} Schritte ·{' '}
-            {latestHealth?.activeCalories ?? 290} kcal
-          </span>
-          <button
-            type="button"
-            onClick={() => onNavigateTab('coach')}
-            className="text-[13px] font-semibold flex items-center gap-1 cursor-pointer hover:opacity-75 transition min-h-[44px] px-2"
-          >
-            <span>Öffnen</span>
-            <ArrowUpRight className="w-4 h-4 kora-muted" />
-          </button>
-        </div>
-      </section>
-
-      {/* C24-Style Grouped Activity List */}
-      {(latestJournal || history.length > 0) && (
+      {/* C24-Style Grouped Recent Workouts List */}
+      {recentSessions.length > 0 && (
         <section className="space-y-2.5">
           <div className="flex items-center justify-between px-1">
-            <h3 className="text-[16px] font-semibold tracking-tight">Letzte Aktivität</h3>
+            <h3 className="text-[16px] font-semibold tracking-tight">Letzte Workouts</h3>
             <button
               type="button"
               onClick={() => onNavigateTab('insights')}
@@ -259,12 +203,14 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
           </div>
 
           <div className="liquid-glass rounded-[22px] p-2 space-y-1.5">
-            {history.slice(-1).map((session) => (
+            {recentSessions.map((session, idx) => (
               <button
                 key={session.id}
                 type="button"
                 onClick={() => onNavigateTab('insights')}
-                className="w-full text-left kora-card-nested rounded-2xl px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer hover:opacity-90 active:scale-[0.99] transition"
+                className={`w-full text-left rounded-2xl px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition ${
+                  idx === 0 ? 'kora-card-nested hover:opacity-90' : 'hover:bg-[var(--kora-fill)]'
+                }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="liquid-pill w-10 h-10 rounded-full flex items-center justify-center shrink-0">
@@ -274,6 +220,7 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
                     <p className="text-[14px] font-semibold truncate">{session.planName}</p>
                     <p className="text-[12px] kora-muted truncate tabular-nums">
                       {session.dateLabel} · {session.totalSets} Sätze · {session.durationMinutes} Min
+                      {typeof session.effortRpe === 'number' ? ` · RPE ${session.effortRpe}/10` : ''}
                     </p>
                   </div>
                 </div>
@@ -282,29 +229,6 @@ export const CoreDashboardView: React.FC<CoreDashboardViewProps> = ({
                 </span>
               </button>
             ))}
-
-            {latestJournal && (
-              <button
-                type="button"
-                onClick={() => onNavigateTab('mind')}
-                className="w-full text-left px-3.5 py-3 rounded-2xl flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--kora-fill)] transition"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="liquid-pill w-10 h-10 rounded-full flex items-center justify-center shrink-0">
-                    <Brain className="w-4 h-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-[14px] font-semibold truncate">
-                      Tagebuch · {latestJournal.dateKey}
-                    </p>
-                    <p className="text-[12px] kora-muted truncate">{latestJournal.note}</p>
-                  </div>
-                </div>
-                <span className="text-[12.5px] font-semibold kora-muted tabular-nums shrink-0">
-                  {latestJournal.mood}/10
-                </span>
-              </button>
-            )}
           </div>
         </section>
       )}

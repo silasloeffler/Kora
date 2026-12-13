@@ -272,7 +272,7 @@ Kora strictly enforces a **two-surface architecture** (plus dense modal sheets):
 
 - **Primary CTA Buttons:** High-contrast pill (`{rounded.pill}`, `min-h-[46px]`). In professional/C24 style, prefer crisp monochrome primary CTAs (`{colors.cta-monochrome-bg-dark}` with `{colors.cta-monochrome-text-dark}`) for modal confirmations (`Anwenden`, `Speichern`) and reserve `.btn-accent` for the single active workout CTA on a screen.
 - **Secondary & Filter Controls:** Use `.liquid-pill`, `.kora-chip`, and `Segmented` (`src/components/ui.tsx`) — flat matte fill when idle, elevated fill + hairline border when active.
-- **Bottom Dock (`KoraDock`):** Floating full-pill glass container with a 5-column grid and smooth sliding neutral capsule (`.kora-dock-bubble`). Active tab uses crisp high-contrast icon + label; never stack competing glow effects.
+- **Bottom Dock (`KoraDock`):** Floating full-pill glass container with a 4-column grid (`Core · Train · Coach · Insights`) and smooth sliding neutral capsule (`.kora-dock-bubble`). Active tab uses crisp high-contrast white icon + label; never stack competing glow effects.
 - **Workout Set Rows:** Right-aligned numeric inputs (`tabular-nums`), direct decimal keyboard input (comma & dot support), `44×44px` check toggle, and collapsed/dimmed state once all sets of an exercise are complete.
 
 ---

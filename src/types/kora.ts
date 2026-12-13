@@ -13,7 +13,7 @@ export type LogoVariant =
   | 'monogram'
   | 'compass';
 
-export type AppTab = 'core' | 'train' | 'mind' | 'coach' | 'insights';
+export type AppTab = 'core' | 'train' | 'coach' | 'insights';
 
 export type MuscleCategory =
   | 'Beine'
@@ -119,6 +119,9 @@ export interface WorkoutSessionRecord {
   durationMinutes: number;
   totalVolumeKg: number;
   totalSets: number;
+  effortRpe?: number;
+  bodyFeel?: number;
+  sessionNote?: string;
   summary: WorkoutSessionExerciseSummary[];
 }
 
