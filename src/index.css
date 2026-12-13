@@ -16,43 +16,90 @@
  */
 :root {
   color-scheme: light;
-  --kora-bg: #f2f2f7;
-  --kora-card: rgba(255, 255, 255, 0.88);
+  --kora-bg: #f3f4f6;
+  --kora-card: #ffffff;
+  --kora-card-nested: #f3f4f6;
   --kora-card-border: rgba(0, 0, 0, 0.06);
-  --kora-glass: rgba(246, 246, 250, 0.78);
-  --kora-glass-solid: rgba(248, 248, 252, 0.96);
+  --kora-glass: rgba(246, 246, 250, 0.84);
+  --kora-glass-solid: rgba(250, 250, 252, 0.97);
   --kora-glass-border: rgba(0, 0, 0, 0.08);
   --kora-fill: rgba(0, 0, 0, 0.045);
   --kora-fill-strong: rgba(0, 0, 0, 0.09);
   --kora-fill-active-border: rgba(0, 0, 0, 0.12);
-  --kora-text: #1d1d1f;
-  --kora-muted: #6e6e73;
-  --kora-hairline: rgba(0, 0, 0, 0.075);
-  --kora-accent: #fa2d48;
-  --kora-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.04);
-  --kora-shadow-floating: 0 10px 30px -10px rgba(0, 0, 0, 0.16);
-  --kora-blur: blur(32px) saturate(180%);
+  --kora-text: #141517;
+  --kora-muted: #6b7280;
+  --kora-hairline: rgba(0, 0, 0, 0.07);
+  --kora-accent: #141517;
+  --kora-positive: #059669;
+  --kora-cta-bg: #141517;
+  --kora-cta-text: #ffffff;
+  --kora-bar-fill: #141517;
+  --kora-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --kora-shadow-floating: 0 10px 30px -10px rgba(0, 0, 0, 0.14);
+  --kora-blur: blur(32px) saturate(160%);
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 html.dark {
   color-scheme: dark;
-  --kora-bg: #000000;
-  --kora-card: rgba(28, 28, 32, 0.78);
-  --kora-card-border: rgba(255, 255, 255, 0.075);
-  --kora-glass: rgba(30, 30, 34, 0.78);
-  --kora-glass-solid: rgba(24, 24, 28, 0.96);
-  --kora-glass-border: rgba(255, 255, 255, 0.11);
-  --kora-fill: rgba(255, 255, 255, 0.055);
+  --kora-bg: #0e0f10;
+  --kora-card: #1a1b1e;
+  --kora-card-nested: #242529;
+  --kora-card-border: rgba(255, 255, 255, 0.065);
+  --kora-glass: rgba(24, 25, 29, 0.84);
+  --kora-glass-solid: rgba(22, 23, 27, 0.97);
+  --kora-glass-border: rgba(255, 255, 255, 0.1);
+  --kora-fill: rgba(255, 255, 255, 0.06);
   --kora-fill-strong: rgba(255, 255, 255, 0.12);
-  --kora-fill-active-border: rgba(255, 255, 255, 0.15);
+  --kora-fill-active-border: rgba(255, 255, 255, 0.16);
   --kora-text: #f5f5f7;
   --kora-muted: #98989f;
-  --kora-hairline: rgba(255, 255, 255, 0.085);
+  --kora-hairline: rgba(255, 255, 255, 0.075);
+  --kora-accent: #34d399;
+  --kora-positive: #34d399;
+  --kora-cta-bg: #f5f5f7;
+  --kora-cta-text: #0e0f10;
+  --kora-bar-fill: rgba(245, 245, 247, 0.84);
   --kora-shadow-card: none;
-  --kora-shadow-floating: 0 12px 34px -8px rgba(0, 0, 0, 0.82);
-  --kora-blur: blur(32px) saturate(180%);
+  --kora-shadow-floating: 0 14px 36px -10px rgba(0, 0, 0, 0.82);
+  --kora-blur: blur(32px) saturate(160%);
+}
+
+html.dark[data-bg-theme="oled"] {
+  --kora-bg: #000000;
+  --kora-card: #151618;
+  --kora-card-nested: #1f2024;
+}
+
+html.dark[data-bg-theme="slate"] {
+  --kora-bg: #11161b;
+  --kora-card: rgba(28, 35, 43, 0.72);
+  --kora-card-nested: rgba(40, 49, 59, 0.72);
+  --kora-card-border: rgba(255, 255, 255, 0.09);
+  --kora-fill: rgba(255, 255, 255, 0.085);
+  --kora-fill-strong: rgba(255, 255, 255, 0.15);
+}
+
+html.dark[data-bg-theme="emerald"] {
+  --kora-bg: #0c120f;
+  --kora-card: rgba(22, 31, 26, 0.78);
+  --kora-card-nested: rgba(31, 43, 36, 0.76);
+  --kora-card-border: rgba(255, 255, 255, 0.08);
+}
+
+html.dark[data-bg-theme="ocean"] {
+  --kora-bg: #0c1118;
+  --kora-card: rgba(21, 29, 40, 0.78);
+  --kora-card-nested: rgba(31, 41, 56, 0.76);
+  --kora-card-border: rgba(255, 255, 255, 0.085);
+}
+
+html.dark[data-bg-theme="plum"] {
+  --kora-bg: #100e13;
+  --kora-card: rgba(29, 25, 34, 0.78);
+  --kora-card-nested: rgba(41, 35, 48, 0.76);
+  --kora-card-border: rgba(255, 255, 255, 0.08);
 }
 
 html.plt-android,
@@ -103,7 +150,7 @@ input[type="range"] {
   accent-color: var(--kora-accent);
 }
 
-/* Neutral backdrop with a subtle top ambient wash */
+/* Calm single-hue backdrop (C24 style — zero bright corner accent blobs) */
 .kora-ambient-canvas {
   position: fixed;
   inset: 0;
@@ -116,7 +163,59 @@ input[type="range"] {
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(640px 360px at 18% 0%, color-mix(in srgb, var(--kora-accent) 8%, transparent), transparent 70%);
+  background: none;
+}
+
+html.dark[data-bg-theme="slate"] .kora-ambient-canvas::before {
+  background: linear-gradient(
+    180deg,
+    rgba(88, 114, 134, 0.42) 0%,
+    rgba(46, 62, 76, 0.24) 38%,
+    transparent 74%
+  );
+}
+
+html.dark[data-bg-theme="emerald"] .kora-ambient-canvas::before {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 128, 72, 0.34) 0%,
+    rgba(15, 58, 36, 0.18) 38%,
+    transparent 72%
+  );
+}
+
+html.dark[data-bg-theme="ocean"] .kora-ambient-canvas::before {
+  background: linear-gradient(
+    180deg,
+    rgba(28, 88, 168, 0.34) 0%,
+    rgba(18, 42, 78, 0.18) 38%,
+    transparent 72%
+  );
+}
+
+html.dark[data-bg-theme="plum"] .kora-ambient-canvas::before {
+  background: linear-gradient(
+    180deg,
+    rgba(92, 46, 110, 0.32) 0%,
+    rgba(44, 24, 54, 0.18) 38%,
+    transparent 72%
+  );
+}
+
+html.light[data-bg-theme="slate"] .kora-ambient-canvas::before {
+  background: linear-gradient(180deg, rgba(148, 174, 194, 0.28) 0%, transparent 56%);
+}
+
+html.light[data-bg-theme="emerald"] .kora-ambient-canvas::before {
+  background: linear-gradient(180deg, rgba(52, 168, 112, 0.16) 0%, transparent 56%);
+}
+
+html.light[data-bg-theme="ocean"] .kora-ambient-canvas::before {
+  background: linear-gradient(180deg, rgba(59, 130, 246, 0.15) 0%, transparent 56%);
+}
+
+html.light[data-bg-theme="plum"] .kora-ambient-canvas::before {
+  background: linear-gradient(180deg, rgba(139, 92, 246, 0.14) 0%, transparent 56%);
 }
 
 /* Top status-bar blur scrim under the punch-hole camera */
@@ -178,12 +277,19 @@ input[type="range"] {
 }
 
 @layer components {
-  /* 1 — Flat minimalist card (no 3D rims) */
+  /* 1 — Flat minimalist card (C24 matte elevated surface, zero 3D rims) */
   .liquid-glass {
     position: relative;
     background: var(--kora-card);
     border: 0.5px solid var(--kora-card-border);
     box-shadow: var(--kora-shadow-card);
+  }
+
+  /* 1b — Nested sub-card inside a primary card (C24 grouped-row hierarchy) */
+  .kora-card-nested {
+    position: relative;
+    background: var(--kora-card-nested);
+    border: 0.5px solid var(--kora-card-border);
   }
 
   /*
@@ -276,13 +382,17 @@ input[type="range"] {
 }
 
 .kora-liquid-bar-fill {
-  background: color-mix(in srgb, var(--kora-accent) 78%, transparent);
+  background: var(--kora-bar-fill);
   transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Dynamic Accent Utilities */
+/* Semantic & Restrained Accent Utilities */
 .text-accent {
   color: var(--kora-accent);
+}
+
+.text-positive {
+  color: var(--kora-positive);
 }
 
 .bg-accent {
@@ -293,10 +403,10 @@ input[type="range"] {
   border-color: var(--kora-accent);
 }
 
-/* Primary call-to-action button */
+/* Primary call-to-action button — C24 / Revolut high-contrast monochrome pill */
 .btn-accent {
-  background-color: var(--kora-accent);
-  color: #ffffff;
+  background-color: var(--kora-cta-bg);
+  color: var(--kora-cta-text);
 }
 
 /* Calm secondary action button (replaces stark white btn-primary in dark mode) */

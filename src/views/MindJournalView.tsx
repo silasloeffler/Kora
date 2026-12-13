@@ -108,13 +108,13 @@ export const MindJournalView: React.FC<MindJournalViewProps> = ({
         title="Tagebuch"
       />
 
-      <form onSubmit={handleSubmit} className="liquid-glass rounded-[24px] p-4 space-y-4">
+      <form onSubmit={handleSubmit} className="liquid-glass rounded-[22px] p-4 space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           {renderLiquidBar(
             'Stimmung',
             mood,
             setMood,
-            <Heart className="w-3.5 h-3.5 text-accent" />
+            <Heart className="w-3.5 h-3.5 kora-muted" />
           )}
           {renderLiquidBar(
             'Energie',
@@ -203,7 +203,7 @@ export const MindJournalView: React.FC<MindJournalViewProps> = ({
           .slice()
           .reverse()
           .map((entry) => (
-            <article key={entry.id} className="liquid-glass rounded-[24px] p-4 space-y-3">
+            <article key={entry.id} className="liquid-glass rounded-[22px] p-4 space-y-3">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-semibold">{entry.dateKey}</span>
                 <span className="text-[11px] font-mono kora-muted tabular-nums">

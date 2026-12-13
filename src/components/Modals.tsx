@@ -38,6 +38,7 @@ import { getStoragePersistenceInfo } from '../services/storage';
 import { ExerciseIllustration } from './ExerciseIllustration';
 import {
   ACCENT_PALETTE,
+  BACKGROUND_THEMES,
   KoraBadge,
   KoraLogo
 } from './KoraLogo';
@@ -119,7 +120,7 @@ export const TimerModal: React.FC<TimerModalProps> = ({
               cx="96"
               cy="96"
               r={radius}
-              stroke="var(--kora-accent)"
+              stroke="var(--kora-text)"
               strokeWidth="4.5"
               strokeLinecap="round"
               strokeDasharray={circumference}
@@ -882,7 +883,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        {/* Theme + Custom Contrast / Accent Color + Kora Orbit mark */}
+        {/* Theme + C24 Background Theme Picker + Subtle Accent */}
         <div className="p-3.5 rounded-2xl liquid-pill space-y-4 text-xs">
           {/* Dark / Light Switch using Segmented */}
           <div className="space-y-1.5">
@@ -894,7 +895,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   label: (
                     <>
                       <Moon className="w-3.5 h-3.5" />
-                      <span>Dark OLED</span>
+                      <span>Dunkel</span>
                     </>
                   )
                 },
@@ -903,7 +904,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   label: (
                     <>
                       <Sun className="w-3.5 h-3.5" />
-                      <span>Light Glass</span>
+                      <span>Hell</span>
                     </>
                   )
                 }
@@ -913,12 +914,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
           </div>
 
-          {/* Contrast / Accent Color Palette */}
+          {/* C24-Inspired Single Background Theme Grid */}
+          <div className="space-y-2 pt-2 border-t kora-hairline-divider">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold">Hintergrund-Stil</span>
+              <span className="text-[11px] kora-muted">Ruhige Grundfarbe</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {BACKGROUND_THEMES.map((bg) => {
+                const activeBg = (settings.backgroundTheme ?? 'neutral') === bg.id;
+                return (
+                  <button
+                    key={bg.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ backgroundTheme: bg.id })}
+                    className={`relative rounded-2xl p-2.5 h-[72px] flex flex-col justify-between text-left cursor-pointer transition-transform active:scale-95 overflow-hidden border ${
+                      activeBg
+                        ? 'border-white/90 ring-1 ring-white/50'
+                        : 'border-white/10 hover:border-white/25'
+                    }`}
+                    style={{ background: bg.preview }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-white/95 leading-none">
+                        {bg.label}
+                      </span>
+                      {activeBg && (
+                        <span className="w-4 h-4 rounded-full bg-white text-[#0e0f10] flex items-center justify-center shrink-0">
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] text-white/65 leading-none truncate">
+                      {bg.subtitle}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Restrained Accent Highlight */}
           <div className="space-y-2 pt-2 border-t kora-hairline-divider">
             <div className="flex items-center justify-between">
               <span className="font-semibold flex items-center gap-1.5">
-                <Palette className="w-3.5 h-3.5 text-accent" />
-                <span>Kontrastfarbe</span>
+                <Palette className="w-3.5 h-3.5 kora-muted" />
+                <span>Dezent-Akzent</span>
               </span>
               <span className="text-[11px] font-mono kora-muted uppercase">
                 {settings.accentColor}
@@ -935,14 +976,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={() => onUpdateSettings({ accentColor: preset.hex })}
                     aria-label={preset.label}
                     title={preset.label}
-                    className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-90 ${
+                    className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-90 border border-white/15 ${
                       selected
                         ? 'ring-2 ring-offset-2 ring-offset-transparent ring-current scale-105'
                         : 'hover:scale-105'
                     }`}
                     style={{ backgroundColor: preset.hex }}
                   >
-                    {selected && <Check className="w-4 h-4 text-white drop-shadow" />}
+                    {selected && (
+                      <Check
+                        className={`w-4 h-4 ${
+                          preset.hex === '#e4e4e7' ? 'text-[#0e0f10]' : 'text-white drop-shadow'
+                        }`}
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -963,13 +1010,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          {/* Kora Orbit brand mark preview (single mark, Nothing OS graphite badge) */}
+          {/* Kora Orbit brand mark preview */}
           <div className="pt-3 border-t kora-hairline-divider flex items-center gap-3">
             <KoraBadge size="lg" />
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold leading-tight">Kora Orbit</p>
               <p className="text-[10px] kora-muted mt-0.5 leading-snug">
-                Core in deiner Kontrastfarbe · auf Android als Nothing-OS-Themed-Icon
+                Monochrom-Marke · nahtlos für Nothing OS Translucent Icons
               </p>
             </div>
           </div>
@@ -979,7 +1026,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="p-3.5 rounded-2xl liquid-pill space-y-2.5 text-xs">
           <div className="flex items-center justify-between gap-2">
             <span className="font-semibold flex items-center gap-1.5">
-              <Bell className="w-3.5 h-3.5 text-accent" />
+              <Bell className="w-3.5 h-3.5 kora-muted" />
               <span>Push außerhalb der App</span>
             </span>
             <button
@@ -1003,7 +1050,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={onTestNotification}
             className="w-full min-h-[46px] px-3.5 rounded-full liquid-pill font-semibold text-[13px] flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition hover:opacity-90"
           >
-            <Bell className="w-4 h-4 text-accent" />
+            <Bell className="w-4 h-4 kora-muted" />
             <span>Test-Push senden</span>
           </button>
 
@@ -1034,7 +1081,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="flex items-center justify-between gap-2">
             <div>
               <span className="font-semibold flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-accent" />
+                <Clock className="w-3.5 h-3.5 kora-muted" />
                 <span>Coach Automatisierungen</span>
               </span>
               <p className="text-[10px] kora-muted mt-0.5">

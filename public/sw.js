@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kora-core-v6';
+const CACHE_NAME = 'kora-core-v7';
 const APP_SHELL = [
   '/',
   '/index.html',

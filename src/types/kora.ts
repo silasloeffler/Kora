@@ -1,5 +1,7 @@
 export type ThemeMode = 'dark' | 'light';
 
+export type BackgroundTheme = 'neutral' | 'oled' | 'slate' | 'emerald' | 'ocean' | 'plum';
+
 /** 'orbit' is the only active brand mark; legacy values are kept so old backups still import. */
 export type LogoVariant =
   | 'orbit'
@@ -193,6 +195,7 @@ export interface CronSchedule {
 
 export interface AppSettings {
   theme: ThemeMode;
+  backgroundTheme?: BackgroundTheme;
   accentColor: string;
   logoVariant: LogoVariant;
   userName: string;

@@ -20,6 +20,7 @@ import {
   requestPersistentStorage,
   switchSeedProfile,
   writeSyncAccent,
+  writeSyncBackgroundTheme,
   writeSyncTheme
 } from './services/storage';
 import {
@@ -216,8 +217,14 @@ export function App() {
   // Apply custom accent color variable on document root
   useEffect(() => {
     if (!snapshot) return;
-    writeSyncAccent(snapshot.settings.accentColor || '#fa2d48');
+    writeSyncAccent(snapshot.settings.accentColor || '#e4e4e7');
   }, [snapshot?.settings.accentColor]);
+
+  // Apply C24-inspired background theme on document root
+  useEffect(() => {
+    if (!snapshot) return;
+    writeSyncBackgroundTheme(snapshot.settings.backgroundTheme);
+  }, [snapshot?.settings.backgroundTheme]);
 
   // Sync active logo variant across root & KoraLogo subscribers
   useEffect(() => {

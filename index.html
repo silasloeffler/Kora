@@ -6,7 +6,8 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#000000" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0e0f10" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -27,6 +28,12 @@
             document.documentElement.classList.remove('light');
             document.documentElement.classList.add('dark');
           }
+          var bg = localStorage.getItem('kora_bg_theme_v1');
+          if (bg && /^(neutral|oled|slate|emerald|ocean|plum)$/.test(bg)) {
+            document.documentElement.dataset.bgTheme = bg;
+          } else {
+            document.documentElement.dataset.bgTheme = 'neutral';
+          }
           var a = localStorage.getItem('kora_accent_v1');
           if (a && /^#[0-9a-fA-F]{6}$/.test(a)) {
             document.documentElement.style.setProperty('--kora-accent', a);
@@ -35,7 +42,7 @@
       })();
     </script>
   </head>
-  <body class="antialiased selection:bg-[#fa2d48]/25">
+  <body class="antialiased selection:bg-white/20">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

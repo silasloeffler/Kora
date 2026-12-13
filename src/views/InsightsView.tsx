@@ -87,13 +87,13 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
       />
 
       {/* Gamified Momentum Hero Card */}
-      <div className="liquid-glass rounded-[24px] p-4 space-y-3.5 overflow-hidden">
+      <div className="liquid-glass rounded-[22px] p-4 space-y-3.5 overflow-hidden">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <p className="text-xs font-semibold text-accent flex items-center gap-1.5">
+            <p className="text-xs font-semibold kora-muted flex items-center gap-1.5">
               <Award className="w-4 h-4" />
               <span>
-                Level {stats.level} • {stats.rankTitle}
+                Level {stats.level} · {stats.rankTitle}
               </span>
             </p>
             <p className="text-2xl font-bold tracking-tight mt-0.5 tabular-nums">
@@ -115,25 +115,25 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         </div>
 
         <div className="grid grid-cols-3 gap-2">
-          <div className="liquid-pill rounded-2xl p-3 space-y-0.5">
+          <div className="kora-card-nested rounded-2xl p-3 space-y-0.5">
             <p className="text-[11px] kora-muted flex items-center gap-1">
-              <Flame className="w-3.5 h-3.5 text-accent shrink-0" />
+              <Flame className="w-3.5 h-3.5 kora-muted shrink-0" />
               <span>Streak</span>
             </p>
             <p className="text-lg font-bold tabular-nums">{stats.weeklyStreak}W</p>
           </div>
 
-          <div className="liquid-pill rounded-2xl p-3 space-y-0.5">
+          <div className="kora-card-nested rounded-2xl p-3 space-y-0.5">
             <p className="text-[11px] kora-muted flex items-center gap-1">
-              <Trophy className="w-3.5 h-3.5 text-accent shrink-0" />
+              <Trophy className="w-3.5 h-3.5 text-positive shrink-0" />
               <span>PRs</span>
             </p>
-            <p className="text-lg font-bold tabular-nums">{stats.totalPRs}</p>
+            <p className="text-lg font-bold tabular-nums text-positive">{stats.totalPRs}</p>
           </div>
 
-          <div className="liquid-pill rounded-2xl p-3 space-y-0.5">
+          <div className="kora-card-nested rounded-2xl p-3 space-y-0.5">
             <p className="text-[11px] kora-muted flex items-center gap-1">
-              <Dumbbell className="w-3.5 h-3.5 text-accent shrink-0" />
+              <Dumbbell className="w-3.5 h-3.5 kora-muted shrink-0" />
               <span>Bewegt</span>
             </p>
             <p className="text-lg font-bold tabular-nums">{stats.totalTonnes} t</p>
@@ -142,11 +142,11 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
       </div>
 
       {/* Interactive Per-Exercise Progression & PR Drilldown */}
-      <div className="liquid-glass rounded-[24px] p-4 space-y-3.5 overflow-hidden">
+      <div className="liquid-glass rounded-[22px] p-4 space-y-3.5 overflow-hidden">
         <div className="flex items-center justify-between gap-2">
           <div>
             <p className="text-xs kora-muted flex items-center gap-1.5">
-              <TrendingUp className="w-4 h-4 text-accent" />
+              <TrendingUp className="w-4 h-4 kora-muted" />
               <span>Übungs-Verlauf &amp; PRs (antippen für Kurve)</span>
             </p>
             <p className="text-2xl font-bold tracking-tight mt-0.5 tabular-nums">
@@ -174,11 +174,11 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                 key={ex.id}
                 type="button"
                 onClick={() => onOpenExerciseHistory(ex.id)}
-                className="w-full text-left liquid-pill rounded-2xl p-3 space-y-1.5 overflow-hidden cursor-pointer hover:opacity-90 active:scale-[0.99] transition"
+                className="w-full text-left kora-card-nested rounded-2xl p-3 space-y-1.5 overflow-hidden cursor-pointer hover:opacity-90 active:scale-[0.99] transition"
               >
                 <div className="flex items-center justify-between gap-2 text-[13px] min-w-0">
                   <span className="font-semibold flex items-center gap-1.5 min-w-0 flex-1">
-                    {isAtPeak && <Trophy className="w-3.5 h-3.5 text-accent shrink-0" />}
+                    {isAtPeak && <Trophy className="w-3.5 h-3.5 text-positive shrink-0" />}
                     <span className="truncate">{ex.name}</span>
                   </span>
                   <span className="font-mono kora-muted shrink-0 tabular-nums text-xs flex items-center gap-1">

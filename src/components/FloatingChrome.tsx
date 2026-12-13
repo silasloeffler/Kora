@@ -33,12 +33,12 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
         <div className="w-full liquid-glass-elevated rounded-full px-2.5 py-1.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="kora-badge w-10 h-10 rounded-full flex items-center justify-center shrink-0">
-              <KoraLogo variant={logoVariant} className="w-6 h-6" />
+              <KoraLogo variant={logoVariant} mono className="w-6 h-6" />
             </div>
             <div className="min-w-0 leading-tight">
               <div className="flex items-center gap-1.5 whitespace-nowrap">
-                <span className="font-semibold text-[16px] tracking-tight shrink-0">Kora</span>
-                <span className="text-xs text-accent font-semibold tabular-nums shrink-0">
+                <span className="font-semibold text-[15px] tracking-tight shrink-0">Kora</span>
+                <span className="text-xs text-positive font-semibold tabular-nums shrink-0">
                   {readinessScore}%
                 </span>
               </div>
@@ -107,7 +107,7 @@ export const FloatingWorkoutPill: React.FC<FloatingWorkoutPillProps> = ({
             >
               <div className="liquid-pill min-h-[46px] min-w-[72px] px-3 rounded-full flex items-center justify-center gap-1.5 shrink-0">
                 {isTimerRunning && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse shrink-0" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--kora-positive)] animate-pulse shrink-0" />
                 )}
                 <span className="text-[14px] font-semibold tabular-nums leading-none">
                   {showClock ? formatSecondsClock(remainingSeconds) : 'LIVE'}
@@ -153,9 +153,9 @@ export const FloatingWorkoutPill: React.FC<FloatingWorkoutPillProps> = ({
           </div>
 
           {isTimerRunning && (
-            <div className="absolute inset-x-6 bottom-0 h-[2.5px] rounded-full overflow-hidden pointer-events-none">
+            <div className="absolute inset-x-6 bottom-0 h-[2px] rounded-full overflow-hidden pointer-events-none">
               <div
-                className="h-full bg-accent transition-all duration-300"
+                className="h-full bg-[var(--kora-text)]/80 transition-all duration-300"
                 style={{ width: `${pct}%` }}
               />
             </div>
@@ -234,16 +234,16 @@ export const KoraDock: React.FC<KoraDockProps> = ({
                     onClick={() => onSelectTab(item.id)}
                     aria-current={active ? 'page' : undefined}
                     className={`relative rounded-full min-h-[56px] px-1 flex flex-col items-center justify-center gap-1 transition-colors duration-200 cursor-pointer ${
-                      active ? 'text-accent font-semibold' : 'kora-muted'
+                      active ? 'text-[var(--kora-text)] font-semibold' : 'kora-muted'
                     }`}
                   >
                     <div className="relative">
-                      <Icon className="w-[22px] h-[22px]" />
+                      <Icon className="w-[21px] h-[21px]" />
                       {item.id === 'coach' && hasUnreadProactive && (
-                        <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-accent" />
+                        <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-[var(--kora-text)]" />
                       )}
                       {item.id === 'train' && isWorkoutActive && (
-                        <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-accent animate-pulse" />
+                        <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-[var(--kora-positive)] animate-pulse" />
                       )}
                     </div>
                     <span className="text-[11px] leading-none tracking-tight">{item.label}</span>

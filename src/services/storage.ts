@@ -5,6 +5,7 @@ import { writeSyncLogoVariant } from '../components/KoraLogo';
 import { DEMO_SEED } from '../data/demoSeed';
 import {
   ActiveWorkoutState,
+  BackgroundTheme,
   Exercise,
   KoraSnapshot,
   LogoVariant,
@@ -18,7 +19,20 @@ const SNAPSHOT_BACKUP_LS_KEY = 'kora_snapshot_backup_v2';
 const LAST_SAVED_LS_KEY = 'kora_last_saved_v2';
 const NATIVE_MIRROR_KEY = 'kora_snapshot_mirror_v2';
 const THEME_LS_KEY = 'kora_theme_v1';
+const BG_THEME_LS_KEY = 'kora_bg_theme_v1';
 const ACCENT_LS_KEY = 'kora_accent_v1';
+const VALID_BG_THEMES: ReadonlySet<string> = new Set([
+  'neutral',
+  'oled',
+  'slate',
+  'emerald',
+  'ocean',
+  'plum'
+]);
+
+export function normalizeBackgroundTheme(value?: string | null): BackgroundTheme {
+  return value && VALID_BG_THEMES.has(value) ? (value as BackgroundTheme) : 'neutral';
+}
 
 interface SnapshotRow {
   id: string;
@@ -318,6 +332,7 @@ export function migrateSnapshot(raw: Partial<KoraSnapshot>): KoraSnapshot {
     settings: {
       ...defaults.settings,
       ...rawSettings,
+      backgroundTheme: normalizeBackgroundTheme(rawSettings.backgroundTheme),
       workoutFinishReminderMinutes: normalizedReminder
     }
   });
@@ -364,9 +379,27 @@ export function writeSyncTheme(theme: 'dark' | 'light'): void {
   }
 }
 
+export function writeSyncBackgroundTheme(bgTheme?: BackgroundTheme): void {
+  const safe = normalizeBackgroundTheme(bgTheme);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(BG_THEME_LS_KEY, safe);
+    } catch {
+      // Ignore
+    }
+  }
+  if (typeof document !== 'undefined' && document.documentElement) {
+    try {
+      document.documentElement.dataset.bgTheme = safe;
+    } catch {
+      // Ignore
+    }
+  }
+}
+
 export function writeSyncAccent(accentColor: string): void {
   if (typeof window === 'undefined') return;
-  const safeColor = /^#[0-9a-fA-F]{6}$/.test(accentColor) ? accentColor : '#fa2d48';
+  const safeColor = /^#[0-9a-fA-F]{6}$/.test(accentColor) ? accentColor : '#e4e4e7';
   try {
     window.localStorage.setItem(ACCENT_LS_KEY, safeColor);
     document.documentElement.style.setProperty('--kora-accent', safeColor);
@@ -530,6 +563,7 @@ export async function loadInitialSnapshot(): Promise<{
     const syncActive = readSyncActiveWorkout();
     snap.activeWorkout = mergeActiveWorkoutRecovery(snap.activeWorkout, syncActive);
     writeSyncTheme(snap.settings.theme);
+    writeSyncBackgroundTheme(snap.settings.backgroundTheme);
     writeSyncAccent(snap.settings.accentColor);
     writeSyncLogoVariant(snap.settings.logoVariant);
     return {
@@ -552,6 +586,7 @@ export async function persistSnapshot(snapshot: KoraSnapshot): Promise<void> {
   const now = Date.now();
   writeSyncActiveWorkout(snapshot.activeWorkout);
   writeSyncTheme(snapshot.settings.theme);
+  writeSyncBackgroundTheme(snapshot.settings.backgroundTheme);
   writeSyncAccent(snapshot.settings.accentColor);
   writeSyncLogoVariant(snapshot.settings.logoVariant);
 

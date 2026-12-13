@@ -246,7 +246,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
       {recoveredBannerVisible && (
         <div className="liquid-pill rounded-2xl px-4 py-3 text-[13px] font-medium flex items-center justify-between">
           <span>Session aus dem Hintergrund wiederhergestellt</span>
-          <Check className="w-4 h-4 text-accent" />
+          <Check className="w-4 h-4 text-positive" />
         </div>
       )}
 
@@ -254,7 +254,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
       {finishReminderDue && (
         <div className="liquid-glass rounded-[24px] p-4 space-y-3 border border-accent/35">
           <div className="flex items-start gap-2.5">
-            <AlertCircle className="w-5 h-5 text-accent shrink-0 mt-0.5" />
+            <AlertCircle className="w-5 h-5 kora-muted shrink-0 mt-0.5" />
             <div className="min-w-0">
               <p className="text-[14px] font-semibold">Training noch abschließen?</p>
               <p className="text-xs kora-muted mt-0.5 leading-relaxed">
@@ -297,7 +297,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
         onClick={onOpenAddExercise}
         className="w-full min-h-[50px] rounded-[22px] liquid-glass border border-accent/35 text-[14px] font-semibold flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] transition"
       >
-        <Plus className="w-4 h-4 text-accent" />
+        <Plus className="w-4 h-4 kora-muted" />
         <span>Übung hinzufügen</span>
       </button>
 
@@ -305,7 +305,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
       {activeWorkout.isWorkoutActive && currentMotivation && (
         <div className="liquid-pill rounded-2xl px-4 py-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-accent flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-positive flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
               <span>Kora Momentum</span>
             </span>
@@ -469,7 +469,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
               {isCollapsed && !allDone && doneCount > 0 && (
                 <div className="h-[3px] w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
                   <div
-                    className="h-full bg-accent rounded-full transition-all duration-300"
+                    className="h-full bg-[var(--kora-positive)] rounded-full transition-all duration-300"
                     style={{
                       width: `${
                         ex.sets.length > 0 ? Math.round((doneCount / ex.sets.length) * 100) : 0

@@ -16,8 +16,8 @@ const DEST = join(ROOT, 'android');
 
 // Canonical monotonic Android release version (must ALWAYS be >= previously installed APK
 // so Android 15–17 / Nothing OS 5 allows seamless in-place updates without downgrade errors).
-const ANDROID_VERSION_CODE = 3;
-const ANDROID_VERSION_NAME = '1.3';
+const ANDROID_VERSION_CODE = 4;
+const ANDROID_VERSION_NAME = '1.4';
 
 if (!existsSync(SRC)) {
   console.warn('⚠ android-native/ not found next to this project — overlay skipped.');

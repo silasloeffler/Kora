@@ -1,5 +1,5 @@
 import React from 'react';
-import { LogoVariant } from '../types/kora';
+import { BackgroundTheme, LogoVariant } from '../types/kora';
 
 export interface AccentPreset {
   id: string;
@@ -7,16 +7,59 @@ export interface AccentPreset {
   hex: string;
 }
 
+export interface BackgroundThemePreset {
+  id: BackgroundTheme;
+  label: string;
+  subtitle: string;
+  preview: string;
+}
+
+export const BACKGROUND_THEMES: BackgroundThemePreset[] = [
+  {
+    id: 'neutral',
+    label: 'Neutral',
+    subtitle: 'C24 Anthrazit',
+    preview: 'linear-gradient(160deg, #1b1d20 0%, #0e0f10 100%)'
+  },
+  {
+    id: 'oled',
+    label: 'OLED',
+    subtitle: 'Tiefschwarz',
+    preview: 'linear-gradient(160deg, #111214 0%, #000000 100%)'
+  },
+  {
+    id: 'slate',
+    label: 'Schiefer',
+    subtitle: 'C24 Glas-Blau',
+    preview: 'linear-gradient(160deg, #4b6173 0%, #1a232b 58%, #0e1114 100%)'
+  },
+  {
+    id: 'emerald',
+    label: 'Waldgrün',
+    subtitle: 'C24 Smaragd',
+    preview: 'linear-gradient(160deg, #10703f 0%, #0f291c 60%, #0e0f10 100%)'
+  },
+  {
+    id: 'ocean',
+    label: 'Ozean',
+    subtitle: 'Banking-Blau',
+    preview: 'linear-gradient(160deg, #1a4b8c 0%, #102033 60%, #0e0f10 100%)'
+  },
+  {
+    id: 'plum',
+    label: 'Graphit',
+    subtitle: 'Abend-Violett',
+    preview: 'linear-gradient(160deg, #4e285c 0%, #1d1522 60%, #0e0f10 100%)'
+  }
+];
+
 export const ACCENT_PALETTE: AccentPreset[] = [
+  { id: 'nothing-gray', label: 'Monochrom', hex: '#e4e4e7' },
+  { id: 'c24-mint', label: 'C24 Mint', hex: '#34d399' },
+  { id: 'silver', label: 'Graphit Silber', hex: '#a1a1aa' },
+  { id: 'ocean', label: 'Ocean Blue', hex: '#3b82f6' },
   { id: 'coral', label: 'Apple Coral', hex: '#fa2d48' },
-  { id: 'ocean', label: 'Ocean Blue', hex: '#0a84ff' },
-  { id: 'nothing', label: 'Nothing Red', hex: '#d71921' },
-  { id: 'amber', label: 'Amber Gold', hex: '#ff9f0a' },
-  { id: 'sage', label: 'Emerald Sage', hex: '#30d158' },
-  { id: 'violet', label: 'Electric Violet', hex: '#bf5af2' },
-  { id: 'cyan', label: 'Ice Cyan', hex: '#64d2ff' },
-  { id: 'silver', label: 'Liquid Silver', hex: '#a1a1aa' },
-  { id: 'nothing-gray', label: 'Nothing Gray', hex: '#d4d4d8' }
+  { id: 'amber', label: 'Amber', hex: '#f59e0b' }
 ];
 
 /* ─────────────────────────────────────────────────────────────────────────────
