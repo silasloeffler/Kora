@@ -6,13 +6,18 @@
  *
  * Runs automatically as part of `npm run cap:sync`.
  */
-import { cpSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(ROOT, 'android-native');
 const DEST = join(ROOT, 'android');
+
+// Canonical monotonic Android release version (must ALWAYS be >= previously installed APK
+// so Android 15–17 / Nothing OS 5 allows seamless in-place updates without downgrade errors).
+const ANDROID_VERSION_CODE = 3;
+const ANDROID_VERSION_NAME = '1.3';
 
 if (!existsSync(SRC)) {
   console.warn('⚠ android-native/ not found next to this project — overlay skipped.');
@@ -25,6 +30,19 @@ if (!existsSync(DEST)) {
 }
 
 cpSync(SRC, DEST, { recursive: true, force: true });
+
+// Enforce monotonic versionCode / versionName in android/app/build.gradle so fresh
+// `npx cap add android` scaffolds never regress back to versionCode 1.
+const appGradlePath = join(DEST, 'app', 'build.gradle');
+if (existsSync(appGradlePath)) {
+  const rawGradle = readFileSync(appGradlePath, 'utf8');
+  const nextGradle = rawGradle
+    .replace(/versionCode\s+\d+/, `versionCode ${ANDROID_VERSION_CODE}`)
+    .replace(/versionName\s+["'][^"']+["']/, `versionName "${ANDROID_VERSION_NAME}"`);
+  if (nextGradle !== rawGradle) {
+    writeFileSync(appGradlePath, nextGradle);
+  }
+}
 
 // Remove legacy Capacitor raster splash.png files and obsolete opaque launcher background color
 const resDir = join(DEST, 'app', 'src', 'main', 'res');
@@ -40,4 +58,6 @@ if (existsSync(resDir)) {
   }
 }
 
-console.log('✓ android-native/ overlay applied to android/ (Kora Orbit icons, splash, manifest, native sources)');
+console.log(
+  `✓ android-native/ overlay applied to android/ (v${ANDROID_VERSION_NAME} / code ${ANDROID_VERSION_CODE}, Kora Orbit translucent icons, splash, manifest, native sources)`
+);

@@ -41,8 +41,10 @@ colors:
   semantic-warning: "#F59E0B"
   semantic-danger: "#EF4444"
 
-  # Nothing OS Launcher Icon Plate
-  launcher-obsidian: "#11181E"
+  # Nothing OS 5 Translucent Widget-Style Launcher Icon
+  launcher-glass-top: "#7A181C22"
+  launcher-glass-mid: "#8C12151A"
+  launcher-glass-bottom: "#990C0E12"
   launcher-glyph: "#FFFFFF"
 
 typography:
@@ -175,7 +177,7 @@ Kora combines three deliberate visual influences into one calm, high-trust perso
 
 1. **C24 Bank & PayPal (Structural Calm & Fintech Clarity):** Quiet dark charcoal canvas (`{colors.canvas-dark}`), generous flat matte cards (`{colors.surface-dark}`), nested secondary surfaces (`{colors.surface-nested-dark}`), high-contrast monochrome actions (`{colors.cta-monochrome-bg-dark}`), and restrained single-hue atmospheric backgrounds rather than competing neon colors.
 2. **Apple Music (Translucent Floating Chrome):** Borderless `0.5px`-hairline floating glass bars (Top Header, Active Workout Pill, Bottom Dock) with true Gaussian backdrop blur (`{elevation.chrome-blur}`), smooth top/bottom gradient scrims, and bold compact page titles (`{typography.h1}`).
-3. **Nothing OS (Monochrome Discipline):** Crisp white line-art icons, neutral graphite/obsidian icon containers (`{colors.launcher-obsidian}`), zero decorative clutter, and precise numeric typography (`tabular-nums`).
+3. **Nothing OS (Monochrome Discipline):** Crisp white line-art icons, translucent smoky widget-glass icon containers (`{colors.launcher-glass-mid}`), zero decorative clutter, and precise numeric typography (`tabular-nums`).
 
 **Core Principle — Fewer Accents, Stronger Hierarchy:**
 - Let **spatial grouping, tonal surface contrast, and typography scale** create hierarchy first — never reach for extra accent colors to separate sections.
@@ -262,8 +264,8 @@ Kora strictly enforces a **two-surface architecture** (plus dense modal sheets):
 
 - **Single Canonical Mark:** **Kora Orbit** (`src/components/KoraLogo.tsx` & `scripts/generate-brand-icons.mjs`) on a `40×40` coordinate grid — open orbit arc (`r = 14`, knockout gap around moon at `-35°`), center core (`r = 6.4`), and orbiting moon (`r = 2.4`).
 - **Android / Nothing OS Launcher Icon:**
-  - **Plate:** Translucent dark obsidian (`{colors.launcher-obsidian}`, `#11181E` / `rgb(17, 24, 30)`, 86–93% opacity vertical depth) with an ultra-subtle circular frosted rim along the visible `72dp` adaptive mask edge (`r = 35.4dp`). No diagonal glossy wedges or clipped top bars.
-  - **Glyph:** Pure crisp monochrome white (`#FFFFFF`) in both `<foreground>` (`scale = 0.96`, ~40% of visible circle) and `<monochrome>` (`scale = 1.2`, rendering at ~37% under Nothing Launcher) to match native Nothing OS translucent icons seamlessly.
+  - **Plate:** Translucent smoky widget-style frosted glass (`{colors.launcher-glass-top}` → `{colors.launcher-glass-mid}` → `{colors.launcher-glass-bottom}`, 48–60% alpha) calibrated directly against Nothing OS 5 translucent widgets (`6°` / `^7° v4°`) with soft radial inner diffusion and a delicate circular rim along the visible `72dp` adaptive mask edge (`r = 35.3dp`).
+  - **Glyph:** Pure crisp monochrome white (`#FFFFFF`) in both `<foreground>` (`scale = 0.96`, ~40% of visible circle) and `<monochrome>` (`scale = 1.2`, rendering at ~37% under Nothing Launcher / Translucent Icon Packs).
 - **In-App Badge (`.kora-badge`):** Flat circular container (`#1C1C1E` in dark mode) framing `KoraLogo`.
 
 ---
