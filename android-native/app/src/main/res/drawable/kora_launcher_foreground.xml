@@ -12,7 +12,7 @@
         android:translateY="30">
         <path
             android:pathData="M33.423 16.023 A14 14 0 1 1 28.328 8.746"
-            android:strokeColor="#F5F5F7"
+            android:strokeColor="#FFFFFFFF"
             android:strokeWidth="2.3"
             android:strokeLineCap="butt"
             android:fillColor="#00000000" />
@@ -21,6 +21,6 @@
             android:fillColor="#FA2D48" />
         <path
             android:pathData="M29.068,11.97 a2.4,2.4 0 1,0 4.8,0 a2.4,2.4 0 1,0 -4.8,0"
-            android:fillColor="#F5F5F7" />
+            android:fillColor="#FFFFFFFF" />
     </group>
 </vector>
